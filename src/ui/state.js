@@ -36,6 +36,7 @@ export const state = {
   summarySet: null,
   fg: { recipeMode: 'keep', ffqMap: null, selected: null, nutrients: null, results: null, stale: false, target: 80, view: null },
   exportOpts: { details: false, drPerDay: false, plotNutrients: [], plotKinds: { compare: true, assumptions: false, usual: true }, modelSheet: false },
+  sheetQueue: [], // workbooks waiting for the user to choose their sheets
   busy: null,
 };
 

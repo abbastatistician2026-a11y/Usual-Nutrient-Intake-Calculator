@@ -44,11 +44,11 @@ let fileSeq = 0;
 
 const sheetLabel = (fileName, sheet) => (sheet && sheet !== fileName ? `${fileName} › ${sheet}` : fileName);
 
-export function addSheet({ fileName, sheet, columns, records, workbook = null }) {
-  const role = detectLayout(columns, records, catalogue());
+export function addSheet({ fileName, sheet, columns, records, workbook = null, role: chosenRole = null }) {
+  const role = chosenRole || detectLayout(columns, records, catalogue());
   const entry = { id: ++fileSeq, fileName, sheet, name: sheetLabel(fileName, sheet), columns, records, role, mapping: null, workbook };
   const saved = (state.savedMappings || []).find((m) => m.fileName === fileName && m.sheet === sheet);
-  if (saved) { entry.role = saved.role; entry.mapping = saved.mapping; } else entry.mapping = suggestMapping(role, columns, records, catalogue());
+  if (saved && (!chosenRole || chosenRole === saved.role)) { entry.role = saved.role; entry.mapping = saved.mapping; } else entry.mapping = suggestMapping(role, columns, records, catalogue());
   state.files.push(entry);
   return entry;
 }
@@ -130,18 +130,56 @@ async function onFiles(list) {
       const sheets = (await readTableFile(file)).filter((x) => x.records.length);
       if (!sheets.length) { toast(`${file.name}: no data found.`, 'warn'); continue; }
       if (sheets.length === 1) { addSheet({ fileName: file.name, sheet: file.name, columns: sheets[0].columns, records: sheets[0].records }); n++; continue; }
-      // a workbook: add the sheets that are recognised; every entry can be switched to any sheet
-      const saved = (state.savedMappings || []).filter((m) => m.fileName === file.name).map((m) => m.sheet);
-      let use = sheets.filter((x) => saved.includes(x.name));
-      if (!use.length) use = sheets.filter((x) => isRecognisedSheet(x.columns, x.records, catalogue()));
-      if (!use.length) use = [sheets[0]];
-      for (const x of use) { addSheet({ fileName: file.name, sheet: x.name, columns: x.columns, records: x.records, workbook: sheets }); n++; }
-      if (use.length < sheets.length) toast(`${file.name}: ${use.length} of ${sheets.length} sheets used (${use.map((x) => `"${x.name}"`).join(', ')}). Choose another sheet in the file's "Sheet" box if needed.`, 'info', 9000);
+      // a workbook: the user chooses the sheet(s) in a dialog; recognised (or previously used) sheets are pre-ticked
+      const saved = (state.savedMappings || []).filter((m) => m.fileName === file.name);
+      const pre = saved.length ? new Set(saved.map((m) => m.sheet)) : new Set(sheets.filter((x) => isRecognisedSheet(x.columns, x.records, catalogue())).map((x) => x.name));
+      state.sheetQueue = state.sheetQueue || [];
+      state.sheetQueue.push({
+        fileName: file.name, sheets,
+        choice: sheets.map((x) => ({ name: x.name, use: pre.has(x.name), role: (saved.find((m) => m.sheet === x.name) || {}).role || detectLayout(x.columns, x.records, catalogue()) })),
+      });
     } catch (e) { toast(`${file.name}: ${e.message}`, 'error', 8000); }
   }
   state.busy = null;
   if (n) { toast(`${n} table(s) read. Types and columns were detected automatically.`, 'ok'); dataChanged(); }
   render();
+}
+
+/** Import the sheets ticked in the sheet dialog for the first workbook in the queue. */
+function importChosenSheets() {
+  const q = state.sheetQueue.shift();
+  const chosen = q.choice.filter((c) => c.use);
+  for (const c of chosen) {
+    const sh = q.sheets.find((x) => x.name === c.name);
+    addSheet({ fileName: q.fileName, sheet: sh.name, columns: sh.columns, records: sh.records, workbook: q.sheets, role: c.role });
+  }
+  if (chosen.length) { toast(`${q.fileName}: ${chosen.map((c) => `"${c.name}"`).join(', ')} imported.`, 'ok'); dataChanged(); }
+  render();
+}
+
+function sheetDialog() {
+  const q = state.sheetQueue && state.sheetQueue[0];
+  if (!q) return null;
+  const n = q.choice.filter((c) => c.use).length;
+  const close = () => { state.sheetQueue.shift(); render(); };
+  return h('div', { class: 'modal-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-dlg-title', onkeydown: (e) => { if (e.key === 'Escape') close(); } },
+    h('div', { class: 'modal' },
+      h('h2', { id: 'sheet-dlg-title' }, 'Choose sheet(s) to import'),
+      h('p', { class: 'muted' }, h('b', null, q.fileName), ` has ${q.sheets.length} sheets. Tick the sheet(s) to use and say what each one contains. Sheets that look like data are pre-ticked.`),
+      h('div', { class: 'table-wrap' }, h('table', { class: 'data' },
+        h('thead', null, h('tr', null, h('th', null, 'Use'), h('th', null, 'Sheet'), h('th', { class: 'num' }, 'Rows'), h('th', null, 'First columns'), h('th', null, 'Contains'))),
+        h('tbody', null, q.choice.map((c) => {
+          const sh = q.sheets.find((x) => x.name === c.name);
+          return h('tr', { class: c.use ? 'selected' : '' },
+            h('td', null, h('input', { type: 'checkbox', checked: c.use, 'aria-label': `Use sheet ${c.name}`, onchange: (e) => { c.use = e.target.checked; render(); } })),
+            h('td', null, h('b', null, c.name)),
+            h('td', { class: 'num' }, fmtNum(sh.records.length, 0)),
+            h('td', { class: 'small muted' }, sh.columns.slice(0, 5).join(', ') + (sh.columns.length > 5 ? ` … (${sh.columns.length})` : '')),
+            h('td', null, select(ROLES.filter((r) => r[0] !== 'ignore'), c.role, (v) => { c.role = v; c.use = true; render(); }, { 'aria-label': `Contents of sheet ${c.name}` })));
+        })))),
+      h('div', { class: 'btn-row end' },
+        h('button', { class: 'btn ghost', onclick: close }, 'Cancel'),
+        h('button', { class: 'btn primary', disabled: !n, onclick: importChosenSheets }, n ? `Import ${n} sheet${n > 1 ? 's' : ''}` : 'Tick a sheet'))));
 }
 
 async function onDb(file) {
@@ -238,7 +276,7 @@ export function viewData() {
     onclick: () => { if (s.design !== value) { s.design = value; settingsChanged(); autoProcess(); render(); } },
   }, h('span', { class: 'ico', 'aria-hidden': 'true' }, icon), h('div', null, h('b', null, title), h('span', null, text)), s.design === value ? h('span', { class: 'tick' }, '✓') : null);
 
-  const fileInput = h('input', { type: 'file', multiple: true, accept: '.xlsx,.csv,.tsv,.txt', hidden: true, onchange: (e) => onFiles([...e.target.files]) });
+  const fileInput = h('input', { type: 'file', multiple: true, accept: '.xlsx,.csv,.tsv,.txt', hidden: true, onchange: (e) => { const fl = [...e.target.files]; e.target.value = ''; onFiles(fl); } });
   const dbInput = h('input', { type: 'file', accept: '.html,.htm,.json,.xlsx', hidden: true, onchange: (e) => e.target.files[0] && onDb(e.target.files[0]) });
   const drop = h('div', {
     class: 'dropzone', tabindex: 0, role: 'button', 'aria-label': 'Choose data files',
@@ -246,7 +284,7 @@ export function viewData() {
     ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('over'); },
     ondragleave: (e) => e.currentTarget.classList.remove('over'),
     ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('over'); onFiles([...e.dataTransfer.files]); },
-  }, h('div', { class: 'big-ico' }, '⬆'), h('p', null, h('b', null, 'Drop Excel or CSV files here'), ' or click to choose'), h('p', { class: 'small muted' }, 'In a workbook, the sheets that hold 24-h recall items, FFQ items, nutrient tables or participant information are picked automatically — choose another sheet in each file\'s "Sheet" box if needed.'), fileInput);
+  }, h('div', { class: 'big-ico' }, '⬆'), h('p', null, h('b', null, 'Drop Excel or CSV files here'), ' or click to choose'), h('p', { class: 'small muted' }, 'For a workbook with several sheets you choose the sheet(s) to import; later you can switch with each file\'s "Sheet" box.'), fileInput);
 
   const db = state.db;
   const dbStats = db ? [
@@ -284,7 +322,8 @@ export function viewData() {
         h('br'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.options.idStripSpaces, onchange: (e) => { state.options.idStripSpaces = e.target.checked; saveLocal(); dataChanged(); render(); } }), 'Remove spaces inside IDs'))) : null),
   state.ingestError ? callout('error', `The data could not be processed: ${state.ingestError}`) : null,
-  ing ? readyBar(ing) : null);
+  ing ? readyBar(ing) : null,
+  sheetDialog());
 }
 
 function readyBar(ing) {
