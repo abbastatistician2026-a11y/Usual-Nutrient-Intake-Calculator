@@ -123,6 +123,12 @@ export function normKey(v) {
 export function compactKey(v) {
   return normKey(v).replace(/\s+/g, '');
 }
+/**
+ * Key for matching FFQ categories and food-group names: only the letters (and digits) count —
+ * spaces, underscores, punctuation and upper/lower case are ignored
+ * ("Cereals and Grains" = "cereals_and_grains" = "CerealsAndGrains").
+ */
+export const matchKey = compactKey;
 
 /** Find the first column whose normalised name matches one of the candidates. */
 export function findColumn(columns, candidates) {

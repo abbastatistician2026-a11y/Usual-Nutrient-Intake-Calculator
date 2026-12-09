@@ -2,12 +2,12 @@
 // detected automatically and the data are processed as soon as everything needed is known.
 import { h, select, toast, badge, fmtNum } from '../dom.js';
 import { state, render, go, catalogue, saveLocal, nutrientInfo, settingsChanged } from '../state.js';
-import { readTableFile, str } from '../../io/table.js';
+import { readTableFile, str, matchKey as matchKeyUI } from '../../io/table.js';
 import { loadRecipeDbFile, normaliseDb, buildDbIndex } from '../../core/recipedb.js';
-import { detectLayout, isRecognisedSheet, suggestMapping, processIntake, processAnthro, finaliseAges, makeIdCleaner } from '../../core/ingest.js';
+import { detectLayout, isRecognisedSheet, suggestMapping, processIntake, processAnthro, finaliseAges, makeIdCleaner, ffqCategoryMatches, FFQ_NO_MATCH } from '../../core/ingest.js';
 import { SAMPLE_DB } from '../../demo/sampleRecipeDb.js';
 import { makeDemo } from '../../demo/demo.js';
-import { page, card, callout } from '../layout.js';
+import { page, card, callout, modal } from '../layout.js';
 
 export const ROLES = [
   ['dr_items', '24-h recall — food / recipe items'],
@@ -75,7 +75,7 @@ function addAnotherSheet(f) {
 
 function dataChanged() {
   state.results = null; state.table = null; state.approved = false; state.resultsStale = false;
-  state.fg.results = null; state.fg.ffqMap = null; state.fg.selected = null;
+  state.fg.results = null; state.fg.ffqMap = null; state.fg.ffqAuto = null; state.fg.mapReviewed = false; state.fg.selected = null;
   autoProcess();
 }
 
@@ -237,7 +237,7 @@ export function autoProcess() {
       return c;
     };
     const intake = files.filter((f) => ['dr_items', 'ffq_items', 'wide'].includes(f.role)).map((f) => ({ ...f, mapping: { ...f.mapping, layout: f.role } }));
-    const ing = processIntake(intake, { catalogue: catalogue(), dbIndex: state.dbIndex, idClean });
+    const ing = processIntake(intake, { catalogue: catalogue(), dbIndex: state.dbIndex, idClean, ffqCatMap: state.ffqCatMap });
     const anthroReports = [];
     for (const f of files.filter((x) => x.role === 'anthro')) {
       const used = new Set(Object.values(f.mapping).filter((v) => typeof v === 'string'));
@@ -265,6 +265,10 @@ export function autoProcess() {
     // suggest the design from the data when it is clearly the other one
     if (state.settings.design === 'dr_ffq' && ing.counts.both === 0 && ing.counts.repeat > 0) { state.settings.design = 'multi_dr'; toast('No FFQ found but repeated recalls are present: the design was set to "Repeated 24-h recalls".', 'info', 7000); }
     state.ingest = ing;
+    // show the FFQ category matching window once for every new set of FFQ files / database
+    const ffqFiles = state.files.filter((f) => f.role === 'ffq_items');
+    const sig = ffqFiles.length && state.dbIndex ? `${ffqFiles.map((f) => `${f.id}:${f.mapping.catCol}:${f.mapping.nameCol}:${f.mapping.qnoCol}`).join('|')}#${state.db.foods.length}/${(state.db.ffqCat || []).length}` : null;
+    if (sig && sig !== state.ffqMatchSig) { state.ffqMatchSig = sig; state.ffqMatchOpen = true; }
     const prev = state.selectedNutrients;
     state.selectedNutrients = new Set(ing.nutrientsPresent.filter((k) => !prev || prev.has(k) || !prev.size));
     if (!state.selectedNutrients.size) state.selectedNutrients = new Set(ing.nutrientsPresent);
@@ -331,7 +335,8 @@ export function viewData() {
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.options.idStripSpaces, onchange: (e) => { state.options.idStripSpaces = e.target.checked; saveLocal(); dataChanged(); render(); } }), 'Remove spaces inside IDs'))) : null),
   state.ingestError ? callout('error', `The data could not be processed: ${state.ingestError}`) : null,
   ing ? readyBar(ing) : null,
-  sheetDialog());
+  sheetDialog(),
+  state.ffqMatchOpen ? ffqMatchWindow() : null);
 }
 
 function readyBar(ing) {
@@ -340,6 +345,7 @@ function readyBar(ing) {
   return h('div', { class: 'ready-bar', role: 'status' },
     h('div', { style: { fontSize: '24px' } }, '✓'),
     h('div', { class: 'facts' }, fact(c.participants, 'participants'), fact(c.drDays, '24-h recall days'), fact(c.ffq, 'with FFQ'), fact(c.repeat, 'with 2+ recalls'), fact(ing.nutrientsPresent.length, 'nutrients'), fact(ing.issues.length, 'notes to review')),
+    state.files.some((f) => f.role === 'ffq_items') && state.dbIndex ? h('button', { class: 'btn ghost on-dark', onclick: () => { state.ffqMatchOpen = true; render(); } }, 'FFQ matching') : null,
     h('button', { class: 'btn', onclick: () => go('check') }, 'Continue →'));
 }
 
@@ -356,6 +362,7 @@ function fileRow(f) {
       h('div', { class: 'row-inline', style: { margin: 0 } },
         f.role === 'ignore' ? badge('not used', '') : miss.length ? badge('needs attention', 'bad') : badge('ready', 'ok'),
         h('button', { class: 'btn small', 'aria-expanded': open, onclick: () => { state.openFile = open ? null : f.id; render(); } }, open ? 'Close' : 'Review columns'),
+        f.role === 'ffq_items' && state.dbIndex && !missingFor(f).length ? h('button', { class: 'btn small', onclick: () => { state.ffqMatchOpen = true; render(); } }, 'Category matching') : null,
         f.workbook && f.workbook.length > 1 && state.files.filter((x) => x.workbook === f.workbook).length < f.workbook.length
           ? h('button', { class: 'btn small ghost', title: 'Use another sheet of this workbook as an additional file', onclick: () => addAnotherSheet(f) }, '+ Sheet') : null,
         h('button', { class: 'btn small ghost', 'aria-label': `Remove ${f.name}`, onclick: () => { state.files = state.files.filter((x) => x !== f); dataChanged(); render(); } }, 'Remove'))),
@@ -426,4 +433,40 @@ function previewTable(f) {
   return h('div', { class: 'table-wrap' }, h('table', { class: 'data' },
     h('thead', null, h('tr', null, cols.map((c) => h('th', null, c)))),
     h('tbody', null, f.records.slice(0, 6).map((r) => h('tr', null, cols.map((c) => h('td', null, r[c] === null || r[c] === undefined ? '' : String(r[c]))))))));
+}
+
+// ---------- FFQ category ↔ nutrient database matching window ----------
+function ffqMatchWindow() {
+  const files = state.files.filter((f) => f.role === 'ffq_items' && f.mapping);
+  if (!files.length || !state.dbIndex) return null;
+  const rows = ffqCategoryMatches(files, state.dbIndex, state.ffqCatMap);
+  const dbCats = [...state.dbIndex.ffqCatIdx.values()].map((c) => c.category).sort((a, b) => a.localeCompare(b));
+  const ek = state.dbIndex.keys.find((k) => /energy/i.test(k)) || state.dbIndex.keys[0];
+  const per1g = (cat) => { const c = state.dbIndex.ffqCatIdx.get(matchKeyUI(cat)); return c ? c.per1g[ek] : null; };
+  const nOk = rows.filter((r) => r.chosen !== FFQ_NO_MATCH).length;
+  const close = () => { state.ffqMatchOpen = false; render(); };
+  const set = (r, v) => {
+    state.ffqCatMap = { ...state.ffqCatMap };
+    if (v === r.auto) delete state.ffqCatMap[r.key]; else state.ffqCatMap[r.key] = v;
+    saveLocal();
+    dataChanged();
+    render();
+  };
+  const howBadge = (r) => (r.how === 'chosen by you' ? badge('chosen by you', 'info') : r.chosen === FFQ_NO_MATCH ? badge('not found', 'bad') : r.how === 'same name' ? badge('same name', 'ok') : badge(r.how, r.how.startsWith('same letters') ? 'ok' : 'warn'));
+  return modal({
+    title: 'Match FFQ food categories to the nutrient database', wide: true, onClose: close,
+    sub: `Each FFQ food category in your data gets the nutrient values (per gram) of a category in the database's FFQ category table. Names are compared on their letters only — spaces, underscores, symbols and capital letters are ignored. ${nOk} of ${rows.length} categories matched. Change any match with its drop-down.`,
+    footer: [
+      Object.keys(state.ffqCatMap).length ? h('button', { class: 'btn ghost', onclick: () => { state.ffqCatMap = {}; saveLocal(); dataChanged(); render(); } }, 'Reset to automatic matches') : null,
+      h('button', { class: 'btn primary', onclick: close }, 'Done'),
+    ],
+  },
+  rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'data' },
+    h('thead', null, h('tr', null, h('th', null, 'FFQ category in your data'), h('th', { class: 'num' }, 'Rows'), h('th', null, 'Nutrient-database category'), h('th', null, 'How matched'), h('th', { class: 'num' }, `${nutrientInfo(ek).label} per g`))),
+    h('tbody', null, rows.map((r) => h('tr', { class: r.chosen === FFQ_NO_MATCH ? 'warn-row' : '' },
+      h('td', null, h('b', null, r.label)),
+      h('td', { class: 'num' }, fmtNum(r.n, 0)),
+      h('td', null, select([[FFQ_NO_MATCH, '— no nutrient values (counted as 0) —'], ...dbCats.map((c) => [c, c])], r.chosen, (v) => set(r, v), { class: r.chosen === FFQ_NO_MATCH ? 'missing' : '', 'aria-label': `Database category for ${r.label}` })),
+      h('td', null, howBadge(r)),
+      h('td', { class: 'num' }, r.chosen === FFQ_NO_MATCH ? '–' : fmtNum(per1g(r.chosen)))))))) : h('p', { class: 'muted' }, 'No FFQ categories were found. Check the "Food category" column of the FFQ file (Review columns).'));
 }

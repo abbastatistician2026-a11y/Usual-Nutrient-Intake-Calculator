@@ -7,7 +7,7 @@
 // can play the same role for a food group as it does for total intake.
 import { GROUP_RECIPE, GROUP_PURCHASED, GROUP_UNMATCHED } from './recipedb.js';
 import { estimateNutrient } from './usual.js';
-import { normKey } from '../io/table.js';
+import { normKey, matchKey } from '../io/table.js';
 
 export const NOT_MAPPED = '(not used)';
 
@@ -48,9 +48,13 @@ function drParts(row, keys, recipeMode) {
 
 /** Distinct FFQ food groups found in the FFQ items. */
 export function ffqGroupsOf(items) {
-  const m = new Map();
-  for (const r of items) if (r.instrument === 'FFQ') m.set(r.ffqGroup || GROUP_UNMATCHED, (m.get(r.ffqGroup || GROUP_UNMATCHED) || 0) + 1);
-  return [...m.keys()].sort((a, b) => a.localeCompare(b));
+  const m = new Map(); // letters-only key → first spelling seen
+  for (const r of items) {
+    if (r.instrument !== 'FFQ') continue;
+    const g = r.ffqGroup || GROUP_UNMATCHED;
+    if (!m.has(matchKey(g))) m.set(matchKey(g), g);
+  }
+  return [...m.values()].sort((a, b) => a.localeCompare(b));
 }
 
 /** Target groups: the groups of the 24-h recall items (and, for convenience, all IFCT groups in the database). */
@@ -70,12 +74,15 @@ export function groupOrder(a, b) {
 }
 
 /** Suggest a target group for every FFQ group (name overlap first, then keywords). */
-export function suggestFfqMapping(ffqGroups, targets, dbIndex, recipeMode) {
+export function suggestFfqMatches(ffqGroups, targets, dbIndex, recipeMode) {
   const recipeNames = new Set();
   if (dbIndex) for (const it of dbIndex.items.values()) if (it.type === 'recipe') { recipeNames.add(normKey(it.name)); if (it.category) recipeNames.add(normKey(it.category)); }
   const tokens = (s) => normKey(s).replace(/[_\-/]+/g, ' ').split(/\s+/).filter((t) => t && !['and', 'or', 'other', 'others', 'products', 'product', 'of', 'the'].includes(t));
-  const out = {};
+  const out = {}, how = {};
+  const byKey = new Map(targets.map((t) => [matchKey(t), t]));
   for (const g of ffqGroups) {
+    // 1. the same letters (spaces, underscores, symbols and case ignored)
+    if (byKey.has(matchKey(g))) { out[g] = byKey.get(matchKey(g)); how[g] = 'same letters (spaces, case, symbols ignored)'; continue; }
     const gk = normKey(g).replace(/[_\-/]+/g, ' ');
     const gt = tokens(g);
     let best = null, bestScore = 0;
@@ -84,7 +91,9 @@ export function suggestFfqMapping(ffqGroups, targets, dbIndex, recipeMode) {
       const score = gt.filter((x) => tt.some((y) => y === x || (x.length > 3 && y.startsWith(x)) || (y.length > 3 && x.startsWith(y)))).length / Math.max(gt.length, 1);
       if (score > bestScore) { bestScore = score; best = t; }
     }
+    how[g] = 'similar words';
     if (bestScore < 0.5) {
+      how[g] = 'keyword';
       best = null;
       if (recipeMode !== 'disaggregate' && recipeNames.has(normKey(g))) best = GROUP_RECIPE;
       for (const [target, words] of SYNONYMS) {
@@ -93,8 +102,13 @@ export function suggestFfqMapping(ffqGroups, targets, dbIndex, recipeMode) {
       }
     }
     out[g] = best || NOT_MAPPED;
+    if (!best) how[g] = 'no match found';
   }
-  return out;
+  return { map: out, how };
+}
+
+export function suggestFfqMapping(ffqGroups, targets, dbIndex, recipeMode) {
+  return suggestFfqMatches(ffqGroups, targets, dbIndex, recipeMode).map;
 }
 
 /**
@@ -112,11 +126,12 @@ export function groupObservations(observations, items, keys, { recipeMode = 'kee
     const v = m.get(k);
     for (const x of keys) if (Number.isFinite(nut[x])) v[x] += nut[x];
   };
+  const mapByKey = new Map(Object.entries(ffqMap || {}).map(([k, v]) => [matchKey(k), v]));
   for (const r of items) {
     const k = okey(r.pid, r.instrument, r.dayKey);
     if (r.instrument === 'DR') for (const p of drParts(r, keys, recipeMode)) add(p.group, k, p.nutrients);
     else {
-      const g = ffqMap[r.ffqGroup || GROUP_UNMATCHED];
+      const g = mapByKey.get(matchKey(r.ffqGroup || GROUP_UNMATCHED));
       if (g && g !== NOT_MAPPED) add(g, k, r.nutrients || {});
     }
   }

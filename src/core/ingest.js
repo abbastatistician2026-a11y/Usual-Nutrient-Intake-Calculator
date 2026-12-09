@@ -7,7 +7,7 @@
 //               where Recall == 1 is the 24-h recall and Recall == 2 the FFQ converted to a day)
 //   dr_items  : one row per food/recipe eaten in a 24-h recall (Food code, Quantity (grams) or Qty + Unit)
 //   ffq_items : one row per FFQ question (Food Category, Grams_per_day or frequency × quantity × unit)
-import { findColumn, num, str, normKey } from '../io/table.js';
+import { findColumn, num, str, normKey, matchKey } from '../io/table.js';
 import { detectNutrientColumns } from './nutrients.js';
 import { resolveItem, toGrams, nutrientsFor, groupOf, GROUP_RECIPE, GROUP_UNMATCHED } from './recipedb.js';
 
@@ -131,7 +131,7 @@ function naturalCompare(a, b) {
  * files: [{ name, columns, records, mapping, role: 'intake' }]
  * Returns { observations, people: Map(pid → info), items: [...], issues: [...], nutrients: [...] }
  */
-export function processIntake(files, { catalogue, dbIndex, idClean }) {
+export function processIntake(files, { catalogue, dbIndex, idClean, ffqCatMap = {} }) {
   const obsMap = new Map(); // key pid|instrument|dayKey → obs
   const people = new Map();
   const items = [];
@@ -243,12 +243,12 @@ export function processIntake(files, { catalogue, dbIndex, idClean }) {
         const o = getObs(pid, 'FFQ', 'FFQ', file.name);
         for (const k of dbIndex.keys) if (o.values[k] === undefined) o.values[k] = 0;
         const res = ffqRowGrams(r, m, dbIndex);
-        const cat = ffqCategory(r, m, dbIndex);
+        const cat = ffqCategory(r, m, dbIndex, ffqCatMap);
         const row = {
           file: file.name, row: i + 2, pid, dayKey: 'FFQ', instrument: 'FFQ',
           code: m.qnoCol ? str(r[m.qnoCol]) : '', name: m.nameCol ? str(r[m.nameCol]) : '',
           group: cat ? cat.category : GROUP_UNMATCHED, grams: res.grams, gramsHow: res.how, nutrients: {}, raw: r,
-          ffqGroup: (m.catCol && str(r[m.catCol])) || ffqGroupName(r, m, dbIndex) || (cat ? cat.category : '') || GROUP_UNMATCHED,
+          ffqGroup: ffqRowLabel(r, m, dbIndex) || (cat ? cat.category : '') || GROUP_UNMATCHED,
         };
         if (res.grams === null) {
           issues.push({ file: file.name, row: i + 2, pid, severity: 'Warning', issue: 'FFQ grams per day unknown', detail: `${row.name}: ${res.how}. Counted as 0.` });
@@ -294,14 +294,14 @@ function ffqRowGrams(r, m, idx) {
   let how = 'Frequency_per_day column';
   if (perDay === null && m.freqCol) {
     const f = str(r[m.freqCol]);
-    if (idx.ffqFreqIdx.has(normKey(f))) { perDay = idx.ffqFreqIdx.get(normKey(f)); how = `"${f}" = ${perDay} per day (FFQ frequencies table)`; }
+    if (idx.ffqFreqIdx.has(matchKey(f))) { perDay = idx.ffqFreqIdx.get(matchKey(f)); how = `"${f}" = ${perDay} per day (FFQ frequencies table)`; }
   }
   if (perDay === 0) return { grams: 0, how: 'Frequency = 0' };
   const qty = m.qtyCol ? num(r[m.qtyCol]) : null;
   let gpu = m.gpuCol ? num(r[m.gpuCol]) : null;
   if (gpu === null && m.unitCol) {
     const group = ffqGroupName(r, m, idx);
-    const k = `${normKey(group)}\u0000${normKey(idx.canonUnit(r[m.unitCol]))}`;
+    const k = `${matchKey(group)}\u0000${normKey(idx.canonUnit(r[m.unitCol]))}`;
     if (idx.ffqPortionIdx.has(k)) gpu = idx.ffqPortionIdx.get(k);
     if (normKey(idx.canonUnit(r[m.unitCol])) === 'grams') gpu = 1;
   }
@@ -317,18 +317,64 @@ function ffqGroupName(r, m, idx) {
   return m.nameCol ? str(r[m.nameCol]) : '';
 }
 
-function ffqCategory(r, m, idx) {
-  const tryCat = (c) => (c ? idx.ffqCatIdx.get(normKey(c)) : null);
-  let hit = m.catCol ? tryCat(r[m.catCol]) : null;
-  if (!hit && m.qnoCol) {
+export const FFQ_NO_MATCH = '(no nutrient values)';
+
+/** The FFQ category of a row as written in the data (category column, else the FFQ food group / name). */
+export function ffqRowLabel(r, m, idx) {
+  return (m.catCol && str(r[m.catCol])) || ffqGroupName(r, m, idx) || '';
+}
+
+/** Automatic match of a row to the database FFQ categories: { hit, how }. Letters only are compared. */
+function autoFfqCategory(r, m, idx) {
+  const tryCat = (c) => (c ? idx.ffqCatIdx.get(matchKey(c)) : null);
+  if (m.catCol && str(r[m.catCol])) {
+    const raw = str(r[m.catCol]);
+    const hit = tryCat(raw);
+    if (hit) return { hit, how: hit.category === raw ? 'same name' : 'same letters (spaces, case, symbols ignored)' };
+  }
+  if (m.qnoCol) {
     const g = idx.ffqGroupByQno.get(str(r[m.qnoCol]));
-    if (g) hit = tryCat(g.Food_Category);
+    const hit = g ? tryCat(g.Food_Category) : null;
+    if (hit) return { hit, how: `via question number ${str(r[m.qnoCol])} (FFQ food groups table)` };
   }
-  if (!hit && m.nameCol) {
-    const g = idx.ffqGroupByName.get(normKey(r[m.nameCol]));
-    if (g) hit = tryCat(g.Food_Category);
+  if (m.nameCol) {
+    const g = idx.ffqGroupByName.get(matchKey(r[m.nameCol]));
+    const hit = g ? tryCat(g.Food_Category) : null;
+    if (hit) return { hit, how: 'via the food name (FFQ food groups table)' };
   }
-  return hit;
+  return { hit: null, how: 'not found' };
+}
+
+function ffqCategory(r, m, idx, overrides = {}) {
+  const ov = overrides[matchKey(ffqRowLabel(r, m, idx))];
+  if (ov === FFQ_NO_MATCH) return null;
+  if (ov) return idx.ffqCatIdx.get(matchKey(ov)) || null;
+  return autoFfqCategory(r, m, idx).hit;
+}
+
+/**
+ * Distinct FFQ categories in the FFQ files with their match to the database:
+ * [{ key, label, n, auto, autoHow, chosen, how }]
+ */
+export function ffqCategoryMatches(files, idx, overrides = {}) {
+  const out = new Map();
+  for (const f of files) {
+    if (f.role !== 'ffq_items' || !f.mapping) continue;
+    for (const r of f.records) {
+      const label = ffqRowLabel(r, f.mapping, idx);
+      if (!label) continue;
+      const key = matchKey(label);
+      if (!out.has(key)) {
+        const a = autoFfqCategory(r, f.mapping, idx);
+        out.set(key, { key, label, n: 0, auto: a.hit ? a.hit.category : FFQ_NO_MATCH, autoHow: a.how });
+      }
+      out.get(key).n++;
+    }
+  }
+  return [...out.values()].map((x) => {
+    const ov = overrides[x.key];
+    return { ...x, chosen: ov || x.auto, how: ov && ov !== x.auto ? 'chosen by you' : x.autoHow };
+  }).sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** Merge anthropometry into participant info. */

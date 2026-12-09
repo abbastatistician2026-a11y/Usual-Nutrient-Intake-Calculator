@@ -278,3 +278,10 @@ table.data td select.compact { padding: 3px 6px; font-size: 12.5px; min-width: 0
 .modal { background: #fff; border-radius: 16px; padding: 22px 24px; width: min(900px, 100%); max-height: 88vh; overflow: auto; box-shadow: var(--shadow-lg); }
 .modal h2 { margin: 0 0 6px; font-size: 19px; }
 .modal table.data td select { min-width: 220px; }
+
+.modal.wide { width: min(1080px, 100%); }
+.modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.modal-head p { margin: 2px 0 10px; }
+.modal-foot { margin-top: 14px; }
+.modal table.data td select.missing { border-color: #f59e0b; background: #fffbeb; }
+.ready-bar .btn.on-dark { background: transparent; color: #fff; border-color: rgba(255,255,255,.7); }

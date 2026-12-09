@@ -6,7 +6,7 @@
 //   grams per unit      = Σ Ing_g × Yield_factor (blank = 1) / Qty (blank = 1)
 //   per 100 g           = (total / Qty) / grams per unit × 100
 import { readXlsx } from '../io/xlsx.js';
-import { rowsToRecords, num, str, normKey } from '../io/table.js';
+import { rowsToRecords, num, str, normKey, matchKey } from '../io/table.js';
 import { DEFAULT_NUTRIENTS } from './nutrients.js';
 
 export const GROUP_PURCHASED = 'Purchased foods';
@@ -147,25 +147,25 @@ export function buildDbIndex(db) {
   for (const c of db.ffqCat) {
     const per1g = {};
     for (const k of keys) per1g[k] = num(c[k]);
-    ffqCatIdx.set(normKey(c.Food_Category), { category: str(c.Food_Category), question: str(c.Question), per1g });
+    ffqCatIdx.set(matchKey(c.Food_Category), { category: str(c.Food_Category), question: str(c.Question), per1g });
   }
   const ffqGroupByQno = new Map(), ffqGroupByName = new Map();
   for (const g of db.ffqGroups) {
     if (str(g.Qno)) ffqGroupByQno.set(str(g.Qno), g);
-    ffqGroupByName.set(normKey(g.FFQ_food_group), g);
+    ffqGroupByName.set(matchKey(g.FFQ_food_group), g);
   }
-  const ffqFreqIdx = new Map(db.ffqFreq.map((f) => [normKey(f.Frequency), num(f.Per_day)]));
+  const ffqFreqIdx = new Map(db.ffqFreq.map((f) => [matchKey(f.Frequency), num(f.Per_day)]));
   const ffqPortionIdx = new Map();
   for (const g of db.ffqGroups) {
     const bowl = num(g.Bowl_g);
     if (bowl === null) continue;
     for (const u of db.units) {
       const be = num(u.Bowl_equivalent);
-      if (be) ffqPortionIdx.set(`${normKey(g.FFQ_food_group)}\u0000${normKey(u.Unit)}`, bowl * be);
+      if (be) ffqPortionIdx.set(`${matchKey(g.FFQ_food_group)}\u0000${normKey(u.Unit)}`, bowl * be);
     }
   }
   for (const f of db.ffqFixed) {
-    const k = `${normKey(f.FFQ_food_group)}\u0000${normKey(canonUnit(f.Unit))}`;
+    const k = `${matchKey(f.FFQ_food_group)}\u0000${normKey(canonUnit(f.Unit))}`;
     if (!ffqPortionIdx.has(k) && num(f.Grams_per_unit) !== null) ffqPortionIdx.set(k, num(f.Grams_per_unit));
   }
   return {

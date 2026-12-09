@@ -4,12 +4,13 @@
 // selection, and usual intake is estimated per group with the same model as total intake.
 import { h, select, table, fmtNum, badge, toast } from '../dom.js';
 import { state, render, go, nutrientInfo, saveLocal, analysedNutrients } from '../state.js';
-import { ffqGroupsOf, targetGroupsOf, suggestFfqMapping, groupObservations, contributions, majorGroups, runFoodGroups, NOT_MAPPED } from '../../core/foodgroups.js';
+import { ffqGroupsOf, targetGroupsOf, suggestFfqMatches, groupObservations, contributions, majorGroups, runFoodGroups, NOT_MAPPED } from '../../core/foodgroups.js';
 import { GROUP_RECIPE, GROUP_PURCHASED } from '../../core/recipedb.js';
 import { horizontalBarChart, COLORS } from '../charts.js';
 import { famName } from '../../core/usual.js';
 import { mean } from '../../stats/describe.js';
-import { page, card, callout, empty, seg } from '../layout.js';
+import { page, card, callout, empty, seg, modal } from '../layout.js';
+import { matchKey } from '../../io/table.js';
 
 let cache = { key: null, value: null };
 
@@ -27,7 +28,12 @@ export function fgData() {
   const fg = state.fg;
   const targets = targetGroupsOf(ing.items, keys, fg.recipeMode, state.dbIndex);
   const ffqGroups = ffqGroupsOf(ing.items);
-  if (!fg.ffqMap || ffqGroups.some((g) => !(g in fg.ffqMap))) fg.ffqMap = { ...suggestFfqMapping(ffqGroups, targets, state.dbIndex, fg.recipeMode), ...(fg.ffqMap || {}) };
+  if (!fg.ffqMap || ffqGroups.some((g) => !(g in fg.ffqMap)) || !fg.ffqAuto) {
+    const sug = suggestFfqMatches(ffqGroups, targets, state.dbIndex, fg.recipeMode);
+    fg.ffqAuto = sug.map;
+    fg.ffqHow = sug.how;
+    fg.ffqMap = { ...sug.map, ...(fg.ffqMap || {}) };
+  }
   const key = JSON.stringify([fg.recipeMode, fg.ffqMap, keys, ing.observations.length, ing.items.length]);
   if (cache.key !== key || cache.ing !== ing) {
     const groupObs = groupObservations(ing.observations, ing.items, keys, { recipeMode: fg.recipeMode, ffqMap: fg.ffqMap, groups: targets });
@@ -85,7 +91,7 @@ export function viewFoodGroups() {
     hint: fg.results ? (fg.stale ? 'Settings changed — recalculate' : `${fg.results.length} group × nutrient estimates`) : 'Optional step',
   },
   card({ title: 'How recipes are grouped', num: 1 },
-    seg([['keep', 'Keep recipes as "Recipes"'], ['disaggregate', 'Split recipes into ingredient food groups']], fg.recipeMode, (v) => { fg.recipeMode = v; fg.ffqMap = null; fg.selected = null; invalidate(); }),
+    seg([['keep', 'Keep recipes as "Recipes"'], ['disaggregate', 'Split recipes into ingredient food groups']], fg.recipeMode, (v) => { fg.recipeMode = v; fg.ffqMap = null; fg.ffqAuto = null; fg.selected = null; invalidate(); }),
     fg.recipeMode === 'keep' && hasFfq ? callout('warn', 'With recipes kept whole, the 24-h recall puts a dish such as dal in "Recipes" while the FFQ may put it in "Grain legumes". Because the FFQ is used for the within-person variance of each group, the two instruments should classify foods the same way. ', h('b', null, 'Splitting recipes into ingredient groups is recommended'), ' when FFQ groups are food groups.') : null,
     fg.recipeMode === 'disaggregate' ? h('p', { class: 'small muted' }, 'Each recipe\'s nutrients are divided among its ingredients using the recipe composition in the database (IFCT foods → their IFCT group; other foods → Purchased foods).') : null),
   card({
@@ -112,12 +118,17 @@ export function viewFoodGroups() {
       h('div', { class: 'row-inline' }, h('span', { class: 'muted' }, 'Chart nutrient: '), select(d.keys.map((k) => [k, nutrientInfo(k).label]), view, (v) => { fg.view = v; render(); })),
       horizontalBarChart(d.contrib.filter((c) => (c.dr[view] || 0) > 0).sort((a, b) => b.dr[view] - a.dr[view]).slice(0, 15).map((c) => ({ label: c.group, value: c.dr[view] || 0, color: sel.has(c.group) ? colorOf(c.group) : '#cbd5e1' })),
         { title: `Share of ${nutrientInfo(view).label} by food group (24-h recall)`, valueLabel: 'Share', unit: '%', note: 'Grey bars are groups that are not selected.' })))),
-  hasFfq ? card({ title: 'Match FFQ food groups', num: 3, lead: 'Suggested automatically from the names. FFQ groups set to "(not used)" are left out of every food group.' },
-    h('div', { class: 'table-wrap' }, h('table', { class: 'data' },
-      h('thead', null, h('tr', null, h('th', null, 'FFQ food group'), h('th', null, 'Counts as'), h('th', { class: 'num' }, 'FFQ items'))),
-      h('tbody', null, d.ffqGroups.map((g) => h('tr', null, h('td', null, g),
-        h('td', null, select([[NOT_MAPPED, NOT_MAPPED], ...d.targets.map((t) => [t, t])], fg.ffqMap[g] || NOT_MAPPED, (v) => { fg.ffqMap = { ...fg.ffqMap, [g]: v }; invalidate(); }, { class: fg.ffqMap[g] === NOT_MAPPED ? 'missing' : '', 'aria-label': `Target group for ${g}` })),
-        h('td', { class: 'num' }, String(state.ingest.items.filter((i) => i.instrument === 'FFQ' && (i.ffqGroup || '') === g).length)))))))) : null,
+  hasFfq ? card({ title: 'Match FFQ food groups', num: 3,
+    lead: 'Each FFQ food group is matched to a 24-h recall food group. Names with the same letters match automatically (spaces, underscores, symbols and capital letters are ignored); others are suggested from similar words.',
+    actions: [h('button', { class: 'btn small primary', onclick: () => { fg.mapOpen = true; render(); } }, 'Review / edit matching')] },
+  (() => {
+    const unm = d.ffqGroups.filter((g) => (fg.ffqMap[g] || NOT_MAPPED) === NOT_MAPPED);
+    const mine = d.ffqGroups.filter((g) => fg.ffqMap[g] !== fg.ffqAuto[g]);
+    return h('p', null, h('b', null, `${d.ffqGroups.length - unm.length} of ${d.ffqGroups.length}`), ' FFQ groups matched',
+      mine.length ? ` (${mine.length} changed by you)` : '', '. ',
+      unm.length ? h('span', null, badge(`${unm.length} not used`, 'warn'), ' ', h('span', { class: 'small muted' }, unm.join(', '))) : badge('all matched', 'ok'));
+  })()) : null,
+  hasFfq && (fg.mapOpen || !fg.mapReviewed) ? ffqMapWindow(d) : null,
   card({ title: 'Nutrients', num: hasFfq ? 4 : 3, actions: [h('button', { class: 'btn primary', disabled: !fg.selected.length, onclick: () => calculate(d) }, fg.results ? '↻ Recalculate' : 'Calculate food-group usual intake')] },
     h('div', { class: 'chips' }, d.keys.map((k) => h('label', { class: `chip ${fg.nutrients.includes(k) ? 'on' : ''}` },
       h('input', { type: 'checkbox', checked: fg.nutrients.includes(k), onchange: (e) => { fg.nutrients = e.target.checked ? [...fg.nutrients, k] : fg.nutrients.filter((x) => x !== k); invalidate(); } }), nutrientInfo(k).label))),
@@ -148,4 +159,36 @@ function resultsCard() {
       { label: 'Notes', get: (r) => (r.error ? h('span', { class: 'err small' }, r.error) : (r.warnings || []).length ? h('span', { class: 'small muted', title: r.warnings.join('\n') }, `${r.warnings.length} note(s)`) : '') },
     ], res, { maxRows: 400 }),
     failed.length ? callout('warn', `${failed.length} estimate(s) could not be made (${failedGroups.join(', ')}). The within-person variance of a group needs participants with positive intake from it on two occasions — ${state.settings.design === 'dr_ffq' ? 'the 24-h recall and the FFQ. Match an FFQ group to it in step 3, or leave the group out.' : 'two recall days.'}`) : null);
+}
+
+// ---------- FFQ food group ↔ 24-h recall food group matching window ----------
+function ffqMapWindow(d) {
+  const fg = state.fg;
+  const close = () => { fg.mapOpen = false; fg.mapReviewed = true; render(); };
+  const items = state.ingest.items.filter((i) => i.instrument === 'FFQ');
+  const nItems = (g) => items.filter((i) => matchKey(i.ffqGroup || '') === matchKey(g)).length;
+  const howBadge = (g) => {
+    const v = fg.ffqMap[g] || NOT_MAPPED;
+    if (v !== fg.ffqAuto[g]) return badge('chosen by you', 'info');
+    if (v === NOT_MAPPED) return badge('no match found', 'bad');
+    const how = fg.ffqHow[g] || '';
+    return badge(how, how.startsWith('same letters') ? 'ok' : 'warn');
+  };
+  const set = (g, v) => { fg.ffqMap = { ...fg.ffqMap, [g]: v }; invalidate(); };
+  const changed = d.ffqGroups.some((g) => fg.ffqMap[g] !== fg.ffqAuto[g]);
+  return modal({
+    title: 'Match FFQ food groups to 24-h recall food groups', wide: true, onClose: close,
+    sub: 'Only the letters of the names are compared: spaces, gaps, underscores, symbols and upper/lower case are ignored. Check each match and change it with its drop-down; choose "(not used)" to leave an FFQ group out.',
+    footer: [
+      changed ? h('button', { class: 'btn ghost', onclick: () => { fg.ffqMap = { ...fg.ffqAuto }; invalidate(); } }, 'Reset to automatic matches') : null,
+      h('button', { class: 'btn primary', onclick: close }, 'Done'),
+    ],
+  },
+  h('div', { class: 'table-wrap' }, h('table', { class: 'data' },
+    h('thead', null, h('tr', null, h('th', null, 'FFQ food group'), h('th', { class: 'num' }, 'FFQ items'), h('th', null, 'Counts as (24-h recall food group)'), h('th', null, 'How matched'))),
+    h('tbody', null, d.ffqGroups.map((g) => h('tr', null,
+      h('td', null, h('b', null, g)),
+      h('td', { class: 'num' }, String(nItems(g))),
+      h('td', null, select([[NOT_MAPPED, NOT_MAPPED], ...d.targets.map((t) => [t, t])], fg.ffqMap[g] || NOT_MAPPED, (v) => set(g, v), { class: (fg.ffqMap[g] || NOT_MAPPED) === NOT_MAPPED ? 'missing' : '', 'aria-label': `Target group for ${g}` })),
+      h('td', null, howBadge(g))))))));
 }

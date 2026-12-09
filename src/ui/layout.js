@@ -49,3 +49,15 @@ export function seg(options, value, onPick) {
 export function empty(icon, text, ...extra) {
   return h('div', { class: 'card empty' }, h('div', { class: 'big-ico' }, icon), h('p', null, text), extra);
 }
+
+/** A modal window. onClose is called by the close button, Escape and the backdrop. */
+export function modal({ title, sub = null, onClose, footer = null, wide = false }, ...body) {
+  const back = h('div', { class: 'modal-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-label': title,
+    onclick: (e) => { if (e.target === back) onClose(); }, onkeydown: (e) => { if (e.key === 'Escape') onClose(); } },
+  h('div', { class: `modal ${wide ? 'wide' : ''}` },
+    h('div', { class: 'modal-head' }, h('div', null, h('h2', null, title), sub ? h('p', { class: 'muted' }, sub) : null),
+      h('button', { class: 'btn ghost small', 'aria-label': 'Close', onclick: onClose }, '✕')),
+    h('div', { class: 'modal-body' }, body),
+    footer ? h('div', { class: 'btn-row end modal-foot' }, footer) : null));
+  return back;
+}

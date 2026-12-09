@@ -36,6 +36,9 @@ export const state = {
   summarySet: null,
   fg: { recipeMode: 'keep', ffqMap: null, selected: null, nutrients: null, results: null, stale: false, target: 80, view: null },
   exportOpts: { details: false, drPerDay: false, plotNutrients: [], plotKinds: { compare: true, assumptions: false, usual: true }, modelSheet: false },
+  ffqCatMap: {}, // FFQ category in the data (letters-only key) → nutrient-database category chosen by the user
+  ffqMatchOpen: false,
+  ffqMatchSig: null,
   sheetQueue: [], // workbooks waiting for the user to choose their sheets
   busy: null,
 };
@@ -103,6 +106,7 @@ function persisted() {
   return {
     options: state.options, settings: state.settings, additions: state.additions, methods: state.methods,
     subgroups: state.subgroups, ear: state.ear, library: state.library,
+    ffqCatMap: state.ffqCatMap,
     fg: { recipeMode: state.fg.recipeMode, target: state.fg.target },
     exportOpts: { ...state.exportOpts, plotNutrients: [] },
   };
@@ -125,6 +129,7 @@ export function projectJson() {
 }
 export function applyProject(p) {
   if (p.options) state.options = { ...state.options, ...p.options };
+  if (p.ffqCatMap) state.ffqCatMap = { ...p.ffqCatMap };
   if (p.settings) state.settings = { ...DEFAULT_SETTINGS, ...p.settings };
   if (p.additions) state.additions = p.additions;
   if (p.methods) state.methods = p.methods;
