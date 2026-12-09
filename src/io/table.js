@@ -81,7 +81,8 @@ export async function readTableFile(file) {
   const buf = await file.arrayBuffer();
   if (lower.endsWith('.xlsx') || lower.endsWith('.xlsm')) {
     const sheets = await readXlsx(buf);
-    return sheets.map((s) => ({ name: s.name, ...rowsToRecords(s.rows) })).filter((s) => s.columns.length);
+    // every sheet is returned (also empty ones) so the user can see all sheet names
+    return sheets.map((s) => ({ name: s.name, ...rowsToRecords(s.rows) }));
   }
   if (lower.endsWith('.xls')) throw new Error('Old .xls files are not supported. Please save as .xlsx or .csv in Excel.');
   const text = new TextDecoder().decode(buf);

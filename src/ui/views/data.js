@@ -127,16 +127,18 @@ async function onFiles(list) {
   let n = 0;
   for (const file of list) {
     try {
-      const sheets = (await readTableFile(file)).filter((x) => x.records.length);
+      const all = await readTableFile(file);
+      const sheets = all.filter((x) => x.records.length);
       if (!sheets.length) { toast(`${file.name}: no data found.`, 'warn'); continue; }
-      if (sheets.length === 1) { addSheet({ fileName: file.name, sheet: file.name, columns: sheets[0].columns, records: sheets[0].records }); n++; continue; }
+      if (all.length === 1) { addSheet({ fileName: file.name, sheet: file.name, columns: sheets[0].columns, records: sheets[0].records }); n++; continue; }
       // a workbook: the user chooses the sheet(s) in a dialog; recognised (or previously used) sheets are pre-ticked
       const saved = (state.savedMappings || []).filter((m) => m.fileName === file.name);
       const pre = saved.length ? new Set(saved.map((m) => m.sheet)) : new Set(sheets.filter((x) => isRecognisedSheet(x.columns, x.records, catalogue())).map((x) => x.name));
       state.sheetQueue = state.sheetQueue || [];
+      if (!sheets.some((x) => pre.has(x.name)) && sheets.length === 1) pre.add(sheets[0].name);
       state.sheetQueue.push({
-        fileName: file.name, sheets,
-        choice: sheets.map((x) => ({ name: x.name, use: pre.has(x.name), role: (saved.find((m) => m.sheet === x.name) || {}).role || detectLayout(x.columns, x.records, catalogue()) })),
+        fileName: file.name, sheets, all,
+        choice: all.map((x) => ({ name: x.name, empty: !x.records.length, use: !!x.records.length && pre.has(x.name), role: (saved.find((m) => m.sheet === x.name) || {}).role || detectLayout(x.columns, x.records, catalogue()) })),
       });
     } catch (e) { toast(`${file.name}: ${e.message}`, 'error', 8000); }
   }
@@ -165,11 +167,12 @@ function sheetDialog() {
   return h('div', { class: 'modal-backdrop', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-dlg-title', onkeydown: (e) => { if (e.key === 'Escape') close(); } },
     h('div', { class: 'modal' },
       h('h2', { id: 'sheet-dlg-title' }, 'Choose sheet(s) to import'),
-      h('p', { class: 'muted' }, h('b', null, q.fileName), ` has ${q.sheets.length} sheets. Tick the sheet(s) to use and say what each one contains. Sheets that look like data are pre-ticked.`),
+      h('p', { class: 'muted' }, h('b', null, q.fileName), ` has ${q.all.length} sheets. Tick the sheet(s) to use and say what each one contains. Sheets that look like data are pre-ticked.`),
       h('div', { class: 'table-wrap' }, h('table', { class: 'data' },
         h('thead', null, h('tr', null, h('th', null, 'Use'), h('th', null, 'Sheet'), h('th', { class: 'num' }, 'Rows'), h('th', null, 'First columns'), h('th', null, 'Contains'))),
         h('tbody', null, q.choice.map((c) => {
-          const sh = q.sheets.find((x) => x.name === c.name);
+          const sh = q.all.find((x) => x.name === c.name);
+          if (c.empty) return h('tr', { class: 'muted' }, h('td', null, h('input', { type: 'checkbox', disabled: true, 'aria-label': `Sheet ${c.name} has no data rows` })), h('td', null, c.name), h('td', { class: 'num' }, '0'), h('td', { class: 'small muted', colspan: 2 }, sh.columns.length ? `Header only: ${sh.columns.slice(0, 5).join(', ')}` : 'Empty sheet'));
           return h('tr', { class: c.use ? 'selected' : '' },
             h('td', null, h('input', { type: 'checkbox', checked: c.use, 'aria-label': `Use sheet ${c.name}`, onchange: (e) => { c.use = e.target.checked; render(); } })),
             h('td', null, h('b', null, c.name)),
@@ -276,7 +279,7 @@ export function viewData() {
     onclick: () => { if (s.design !== value) { s.design = value; settingsChanged(); autoProcess(); render(); } },
   }, h('span', { class: 'ico', 'aria-hidden': 'true' }, icon), h('div', null, h('b', null, title), h('span', null, text)), s.design === value ? h('span', { class: 'tick' }, '✓') : null);
 
-  const fileInput = h('input', { type: 'file', multiple: true, accept: '.xlsx,.csv,.tsv,.txt', hidden: true, onchange: (e) => { const fl = [...e.target.files]; e.target.value = ''; onFiles(fl); } });
+  const fileInput = h('input', { type: 'file', multiple: true, accept: '.xlsx,.xlsm,.csv,.tsv,.txt', hidden: true, onchange: (e) => { const fl = [...e.target.files]; e.target.value = ''; onFiles(fl); } });
   const dbInput = h('input', { type: 'file', accept: '.html,.htm,.json,.xlsx', hidden: true, onchange: (e) => e.target.files[0] && onDb(e.target.files[0]) });
   const drop = h('div', {
     class: 'dropzone', tabindex: 0, role: 'button', 'aria-label': 'Choose data files',
