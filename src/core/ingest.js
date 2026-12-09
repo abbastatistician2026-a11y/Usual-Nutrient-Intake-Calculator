@@ -33,6 +33,13 @@ export function detectLayout(columns, records, catalogue) {
   return 'wide';
 }
 
+/** Whether a sheet clearly looks like one of the supported tables (used to skip notes / codebook sheets). */
+export function isRecognisedSheet(columns, records, catalogue) {
+  const has = (list) => list.filter((c) => findColumn(columns, [c])).length;
+  const nut = Object.keys(detectNutrientColumns(columns, records, catalogue).mapping).length;
+  return has(DR_ITEM_SIGNS) >= 3 || has(FFQ_ITEM_SIGNS) >= 3 || has(ANTHRO_SIGNS) >= 2 || (nut >= 2 && !!findColumn(columns, ID_CANDIDATES));
+}
+
 /** Suggested column mapping for a file of a given layout. */
 export function suggestMapping(layout, columns, records, catalogue) {
   const f = (c) => findColumn(columns, c);

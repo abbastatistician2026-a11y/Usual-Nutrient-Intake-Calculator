@@ -151,7 +151,7 @@ input.tiny { width: 84px; padding: 4px 6px; }
 .dropzone:hover, .dropzone.over { border-color: var(--brand-3); background: var(--brand-50); }
 .dropzone .big-ico { font-size: 28px; color: var(--brand); }
 .file-row { border: 1px solid var(--line); border-radius: 12px; margin: 10px 0; background: #fff; overflow: hidden; }
-.file-main { display: grid; grid-template-columns: 40px minmax(0, 1.4fr) minmax(0, 1.2fr) auto; gap: 14px; align-items: center; padding: 12px 14px; }
+.file-main { display: grid; grid-template-columns: 40px minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.1fr) auto; gap: 14px; align-items: center; padding: 12px 14px; }
 .file-ico { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; font-weight: 700; font-size: 12px; color: #fff; }
 .file-ico.dr_items { background: #257de0; } .file-ico.ffq_items { background: #f47230; } .file-ico.wide { background: #6a4ce2; } .file-ico.anthro { background: #00b894; } .file-ico.ignore { background: #94a3b8; }
 .file-name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

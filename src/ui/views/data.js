@@ -4,7 +4,7 @@ import { h, select, toast, badge, fmtNum } from '../dom.js';
 import { state, render, go, catalogue, saveLocal, nutrientInfo, settingsChanged } from '../state.js';
 import { readTableFile, str } from '../../io/table.js';
 import { loadRecipeDbFile, normaliseDb, buildDbIndex } from '../../core/recipedb.js';
-import { detectLayout, suggestMapping, processIntake, processAnthro, finaliseAges, makeIdCleaner } from '../../core/ingest.js';
+import { detectLayout, isRecognisedSheet, suggestMapping, processIntake, processAnthro, finaliseAges, makeIdCleaner } from '../../core/ingest.js';
 import { SAMPLE_DB } from '../../demo/sampleRecipeDb.js';
 import { makeDemo } from '../../demo/demo.js';
 import { page, card, callout } from '../layout.js';
@@ -42,12 +42,35 @@ const FIELDS = {
 
 let fileSeq = 0;
 
-export function addSheet({ fileName, sheet, columns, records }) {
+const sheetLabel = (fileName, sheet) => (sheet && sheet !== fileName ? `${fileName} › ${sheet}` : fileName);
+
+export function addSheet({ fileName, sheet, columns, records, workbook = null }) {
   const role = detectLayout(columns, records, catalogue());
-  const entry = { id: ++fileSeq, fileName, sheet, name: sheet && sheet !== fileName ? `${fileName} › ${sheet}` : fileName, columns, records, role, mapping: null };
+  const entry = { id: ++fileSeq, fileName, sheet, name: sheetLabel(fileName, sheet), columns, records, role, mapping: null, workbook };
   const saved = (state.savedMappings || []).find((m) => m.fileName === fileName && m.sheet === sheet);
   if (saved) { entry.role = saved.role; entry.mapping = saved.mapping; } else entry.mapping = suggestMapping(role, columns, records, catalogue());
   state.files.push(entry);
+  return entry;
+}
+
+/** Switch a file entry to another sheet of the same workbook (type and columns are detected again). */
+export function setSheet(f, sheetName) {
+  const sh = f.workbook && f.workbook.find((x) => x.name === sheetName);
+  if (!sh) return;
+  Object.assign(f, { sheet: sh.name, name: sheetLabel(f.fileName, sh.name), columns: sh.columns, records: sh.records });
+  f.role = detectLayout(sh.columns, sh.records, catalogue());
+  f.mapping = suggestMapping(f.role, sh.columns, sh.records, catalogue());
+  dataChanged();
+  render();
+}
+
+function addAnotherSheet(f) {
+  const used = new Set(state.files.filter((x) => x.workbook === f.workbook).map((x) => x.sheet));
+  const sh = f.workbook.find((x) => !used.has(x.name)) || f.workbook[0];
+  addSheet({ fileName: f.fileName, sheet: sh.name, columns: sh.columns, records: sh.records, workbook: f.workbook });
+  state.openFile = null;
+  dataChanged();
+  render();
 }
 
 function dataChanged() {
@@ -104,12 +127,16 @@ async function onFiles(list) {
   let n = 0;
   for (const file of list) {
     try {
-      const sheets = await readTableFile(file);
-      for (const s of sheets) {
-        if (!s.records.length) continue;
-        addSheet({ fileName: file.name, sheet: sheets.length > 1 ? s.name : file.name, columns: s.columns, records: s.records });
-        n++;
-      }
+      const sheets = (await readTableFile(file)).filter((x) => x.records.length);
+      if (!sheets.length) { toast(`${file.name}: no data found.`, 'warn'); continue; }
+      if (sheets.length === 1) { addSheet({ fileName: file.name, sheet: file.name, columns: sheets[0].columns, records: sheets[0].records }); n++; continue; }
+      // a workbook: add the sheets that are recognised; every entry can be switched to any sheet
+      const saved = (state.savedMappings || []).filter((m) => m.fileName === file.name).map((m) => m.sheet);
+      let use = sheets.filter((x) => saved.includes(x.name));
+      if (!use.length) use = sheets.filter((x) => isRecognisedSheet(x.columns, x.records, catalogue()));
+      if (!use.length) use = [sheets[0]];
+      for (const x of use) { addSheet({ fileName: file.name, sheet: x.name, columns: x.columns, records: x.records, workbook: sheets }); n++; }
+      if (use.length < sheets.length) toast(`${file.name}: ${use.length} of ${sheets.length} sheets used (${use.map((x) => `"${x.name}"`).join(', ')}). Choose another sheet in the file's "Sheet" box if needed.`, 'info', 9000);
     } catch (e) { toast(`${file.name}: ${e.message}`, 'error', 8000); }
   }
   state.busy = null;
@@ -219,7 +246,7 @@ export function viewData() {
     ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('over'); },
     ondragleave: (e) => e.currentTarget.classList.remove('over'),
     ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('over'); onFiles([...e.dataTransfer.files]); },
-  }, h('div', { class: 'big-ico' }, '⬆'), h('p', null, h('b', null, 'Drop Excel or CSV files here'), ' or click to choose'), h('p', { class: 'small muted' }, 'Every sheet of a workbook is read. 24-h recall items, FFQ items, nutrient tables and participant information are recognised automatically.'), fileInput);
+  }, h('div', { class: 'big-ico' }, '⬆'), h('p', null, h('b', null, 'Drop Excel or CSV files here'), ' or click to choose'), h('p', { class: 'small muted' }, 'In a workbook, the sheets that hold 24-h recall items, FFQ items, nutrient tables or participant information are picked automatically — choose another sheet in each file\'s "Sheet" box if needed.'), fileInput);
 
   const db = state.db;
   const dbStats = db ? [
@@ -275,11 +302,15 @@ function fileRow(f) {
   return h('div', { class: 'file-row' },
     h('div', { class: 'file-main' },
       h('div', { class: `file-ico ${f.role}` }, SHORT[f.role]),
-      h('div', { class: 'file-name' }, h('b', { title: f.name }, f.name), h('span', { class: 'small muted' }, `${fmtNum(f.records.length, 0)} rows · ${f.columns.length} columns`)),
+      h('div', { class: 'file-name' }, h('b', { title: f.name }, f.fileName), h('div', { class: 'small muted' }, `${f.workbook && f.workbook.length > 1 ? `Sheet “${f.sheet}” · ` : ''}${fmtNum(f.records.length, 0)} rows · ${f.columns.length} columns`)),
+      f.workbook && f.workbook.length > 1 ? h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Sheet'),
+        select(f.workbook.map((x) => [x.name, `${x.name} (${x.records.length} rows)`]), f.sheet, (v) => setSheet(f, v), { 'aria-label': `Sheet of ${f.fileName}` })) : h('div'),
       h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Detected as'), select(ROLES, f.role, (v) => setRole(f, v))),
       h('div', { class: 'row-inline', style: { margin: 0 } },
         f.role === 'ignore' ? badge('not used', '') : miss.length ? badge('needs attention', 'bad') : badge('ready', 'ok'),
         h('button', { class: 'btn small', 'aria-expanded': open, onclick: () => { state.openFile = open ? null : f.id; render(); } }, open ? 'Close' : 'Review columns'),
+        f.workbook && f.workbook.length > 1 && state.files.filter((x) => x.workbook === f.workbook).length < f.workbook.length
+          ? h('button', { class: 'btn small ghost', title: 'Use another sheet of this workbook as an additional file', onclick: () => addAnotherSheet(f) }, '+ Sheet') : null,
         h('button', { class: 'btn small ghost', 'aria-label': `Remove ${f.name}`, onclick: () => { state.files = state.files.filter((x) => x !== f); dataChanged(); render(); } }, 'Remove'))),
     f.role !== 'ignore' ? h('div', { class: 'file-detect' }, h('div', { class: 'chips' }, detectionChips(f)),
       miss.length ? h('p', { class: 'small err' }, `Missing: ${miss.join(', ')}.`) : null) : null,
