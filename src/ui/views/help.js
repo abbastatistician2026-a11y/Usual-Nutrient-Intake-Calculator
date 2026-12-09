@@ -3,7 +3,7 @@ import { h } from '../dom.js';
 import { SECTIONS, DOC_CSS } from '../../docs/methods.js';
 import { page, card } from '../layout.js';
 
-export const APP_VERSION = 'v2.0';
+export const APP_VERSION = 'v2.1';
 
 const WORKFLOW = [
   ['Load data', 'Choose the design, add the recipe database and drop your files. File types and columns are detected automatically.'],

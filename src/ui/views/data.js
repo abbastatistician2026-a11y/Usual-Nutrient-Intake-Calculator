@@ -130,7 +130,12 @@ async function onFiles(list) {
       const all = await readTableFile(file);
       const sheets = all.filter((x) => x.records.length);
       if (!sheets.length) { toast(`${file.name}: no data found.`, 'warn'); continue; }
-      if (all.length === 1) { addSheet({ fileName: file.name, sheet: file.name, columns: sheets[0].columns, records: sheets[0].records }); n++; continue; }
+      const isWorkbook = /\.xls[xm]$/i.test(file.name);
+      if (all.length === 1) {
+        addSheet({ fileName: file.name, sheet: isWorkbook ? all[0].name : file.name, columns: sheets[0].columns, records: sheets[0].records, workbook: isWorkbook ? sheets : null });
+        if (isWorkbook) toast(`${file.name} has only one sheet ("${all[0].name}"), so it was loaded directly.`, 'info', 7000);
+        n++; continue;
+      }
       // a workbook: the user chooses the sheet(s) in a dialog; recognised (or previously used) sheets are pre-ticked
       const saved = (state.savedMappings || []).filter((m) => m.fileName === file.name);
       const pre = saved.length ? new Set(saved.map((m) => m.sheet)) : new Set(sheets.filter((x) => isRecognisedSheet(x.columns, x.records, catalogue())).map((x) => x.name));
@@ -344,9 +349,9 @@ function fileRow(f) {
   return h('div', { class: 'file-row' },
     h('div', { class: 'file-main' },
       h('div', { class: `file-ico ${f.role}` }, SHORT[f.role]),
-      h('div', { class: 'file-name' }, h('b', { title: f.name }, f.fileName), h('div', { class: 'small muted' }, `${f.workbook && f.workbook.length > 1 ? `Sheet “${f.sheet}” · ` : ''}${fmtNum(f.records.length, 0)} rows · ${f.columns.length} columns`)),
-      f.workbook && f.workbook.length > 1 ? h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Sheet'),
-        select(f.workbook.map((x) => [x.name, `${x.name} (${x.records.length} rows)`]), f.sheet, (v) => setSheet(f, v), { 'aria-label': `Sheet of ${f.fileName}` })) : h('div'),
+      h('div', { class: 'file-name' }, h('b', { title: f.name }, f.fileName), h('div', { class: 'small muted' }, `${f.workbook ? `Sheet “${f.sheet}” · ` : ''}${fmtNum(f.records.length, 0)} rows · ${f.columns.length} columns`)),
+      f.workbook ? h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Sheet'),
+        select(f.workbook.map((x) => [x.name, `${x.name} (${x.records.length} rows)`]), f.sheet, (v) => setSheet(f, v), { 'aria-label': `Sheet of ${f.fileName}`, disabled: f.workbook.length < 2, title: f.workbook.length < 2 ? 'This workbook has only one sheet with data' : 'Choose the sheet to use' })) : h('div'),
       h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Detected as'), select(ROLES, f.role, (v) => setRole(f, v))),
       h('div', { class: 'row-inline', style: { margin: 0 } },
         f.role === 'ignore' ? badge('not used', '') : miss.length ? badge('needs attention', 'bad') : badge('ready', 'ok'),

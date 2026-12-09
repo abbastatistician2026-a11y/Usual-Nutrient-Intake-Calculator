@@ -22,8 +22,8 @@ export function escapeXml(s) {
 }
 
 function attr(tag, name) {
-  const m = tag.match(new RegExp(`\\s${name}="([^"]*)"`));
-  return m ? unescapeXml(m[1]) : null;
+  const m = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`));
+  return m ? unescapeXml(m[1] ?? m[2]) : null;
 }
 
 function textOfSi(si) {
@@ -71,19 +71,36 @@ function excelDateToISO(v, withTime) {
 /** Read a workbook → [{ name, rows: any[][] }] */
 export async function readXlsx(buffer) {
   const files = await unzip(buffer);
-  const get = (p) => (files.has(p) ? dec.decode(files.get(p)) : null);
-  const wb = get('xl/workbook.xml');
+  // part names are matched case-insensitively, and namespace prefixes on element names
+  // (<x:sheet>, <x:row> … as written by some .NET / survey export tools) are removed
+  const lowerMap = new Map([...files.keys()].map((k) => [k.toLowerCase(), k]));
+  const get = (p) => {
+    const k = files.has(p) ? p : lowerMap.get(String(p).toLowerCase());
+    return k ? dec.decode(files.get(k)).replace(/<(\/?)[A-Za-z_][\w.-]*:(?=[A-Za-z_])/g, '<$1') : null;
+  };
+  // the workbook part is named in _rels/.rels (normally xl/workbook.xml)
+  let wbPath = 'xl/workbook.xml';
+  const root = get('_rels/.rels');
+  if (root) {
+    for (const m of root.matchAll(/<Relationship\b[^>]*>/g)) {
+      if (/officeDocument$/.test(attr(m[0], 'Type') || '')) { wbPath = (attr(m[0], 'Target') || wbPath).replace(/^\//, ''); break; }
+    }
+  }
+  const wb = get(wbPath);
   if (!wb) throw new Error('This file is not an Excel .xlsx workbook.');
-  const rels = get('xl/_rels/workbook.xml.rels') || '';
+  const wbDir = wbPath.includes('/') ? wbPath.slice(0, wbPath.lastIndexOf('/') + 1) : '';
+  const rels = get(`${wbDir}_rels/${wbPath.slice(wbDir.length)}.rels`) || '';
   const relMap = new Map();
   for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) relMap.set(attr(m[0], 'Id'), attr(m[0], 'Target'));
   // shared strings
   const sst = [];
-  const ssXml = get('xl/sharedStrings.xml');
+  const ssPath = [...relMap.values()].find((t) => /sharedStrings/i.test(t));
+  const ssXml = get(ssPath ? resolvePath(wbPath, ssPath) : 'xl/sharedStrings.xml');
   if (ssXml) for (const m of ssXml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>|<si\b[^>]*\/>/g)) sst.push(m[1] ? textOfSi(m[1]) : '');
   // styles → which style indexes are dates
   const dateStyles = new Set();
-  const stylesXml = get('xl/styles.xml');
+  const stPath = [...relMap.values()].find((t) => /styles\.xml$/i.test(t));
+  const stylesXml = get(stPath ? resolvePath(wbPath, stPath) : 'xl/styles.xml');
   if (stylesXml) {
     const customDate = new Set();
     for (const m of stylesXml.matchAll(/<numFmt\b[^>]*>/g)) {
@@ -104,10 +121,10 @@ export async function readXlsx(buffer) {
   const sheets = [];
   for (const m of wb.matchAll(/<sheet\b[^>]*>/g)) {
     const name = attr(m[0], 'name');
-    const rid = attr(m[0], 'r:id');
+    const rid = attr(m[0], 'r:id') || (m[0].match(/\s[\w.-]+:id=["']([^"']*)["']/) || [])[1];
     const target = relMap.get(rid);
     if (!target) continue;
-    const path = resolvePath('xl/workbook.xml', target);
+    const path = resolvePath(wbPath, target);
     const xml = get(path);
     if (!xml) continue;
     sheets.push({ name, rows: parseSheet(xml, sst, dateStyles) });
@@ -122,7 +139,7 @@ function parseSheet(xml, sst, dateStyles) {
   const rowRe = /<row\b([^>]*)>([\s\S]*?)<\/row>|<row\b[^>]*\/>/g;
   let rm, autoRow = 0;
   while ((rm = rowRe.exec(sheetData[1]))) {
-    const rAttr = rm[1] ? rm[1].match(/\sr="(\d+)"/) : null;
+    const rAttr = rm[1] ? rm[1].match(/\sr=["'](\d+)["']/) : null;
     const rIdx = rAttr ? Number(rAttr[1]) - 1 : autoRow;
     autoRow = rIdx + 1;
     if (!rm[2]) continue;
@@ -131,11 +148,11 @@ function parseSheet(xml, sst, dateStyles) {
     let cm, autoCol = 0;
     while ((cm = cellRe.exec(rm[2]))) {
       const a = cm[1];
-      const ref = a.match(/\sr="([A-Z]+)\d*"/i);
+      const ref = a.match(/\sr=["']([A-Z]+)\d*["']/i);
       const ci = ref ? colIndex(ref[1]) : autoCol;
       autoCol = ci + 1;
-      const t = (a.match(/\st="([^"]*)"/) || [])[1] || 'n';
-      const s = Number((a.match(/\ss="(\d+)"/) || [])[1] || -1);
+      const t = (a.match(/\st=["']([^"']*)["']/) || [])[1] || 'n';
+      const s = Number((a.match(/\ss=["'](\d+)["']/) || [])[1] || -1);
       const inner = cm[2] || '';
       let v = null;
       const vm = inner.match(/<v>([\s\S]*?)<\/v>/);
