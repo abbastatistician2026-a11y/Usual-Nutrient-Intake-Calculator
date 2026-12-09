@@ -4,7 +4,7 @@ import { h, select, toast, badge, fmtNum } from '../dom.js';
 import { state, render, go, catalogue, saveLocal, nutrientInfo, settingsChanged } from '../state.js';
 import { readTableFile, str, matchKey as matchKeyUI } from '../../io/table.js';
 import { loadRecipeDbFile, normaliseDb, buildDbIndex } from '../../core/recipedb.js';
-import { detectLayout, isRecognisedSheet, suggestMapping, processIntake, processAnthro, finaliseAges, makeIdCleaner, ffqCategoryMatches, FFQ_NO_MATCH } from '../../core/ingest.js';
+import { detectLayout, isRecognisedSheet, suggestMapping, processIntake, processAnthro, finaliseAges, makeIdCleaner, ffqCategoryMatches, FFQ_NO_MATCH, columnValues, autoExcludeValues, filterableColumns, BLANK_VALUE } from '../../core/ingest.js';
 import { SAMPLE_DB } from '../../demo/sampleRecipeDb.js';
 import { makeDemo } from '../../demo/demo.js';
 import { page, card, callout, modal } from '../layout.js';
@@ -266,6 +266,10 @@ export function autoProcess() {
     if (state.settings.design === 'dr_ffq' && ing.counts.both === 0 && ing.counts.repeat > 0) { state.settings.design = 'multi_dr'; toast('No FFQ found but repeated recalls are present: the design was set to "Repeated 24-h recalls".', 'info', 7000); }
     state.ingest = ing;
     // show the FFQ category matching window once for every new set of FFQ files / database
+    // show the 24-h recall row selection (meals only …) once for every new set of recall files, before anything else
+    const drFiles = state.files.filter((f) => f.role === 'dr_items' && f.mapping);
+    const drSig = drFiles.length ? drFiles.map((f) => f.id).join('|') : null;
+    if (drSig && drSig !== state.drFilterSig) { state.drFilterSig = drSig; state.drFilterOpen = true; }
     const ffqFiles = state.files.filter((f) => f.role === 'ffq_items');
     const sig = ffqFiles.length && state.dbIndex ? `${ffqFiles.map((f) => `${f.id}:${f.mapping.catCol}:${f.mapping.nameCol}:${f.mapping.qnoCol}`).join('|')}#${state.db.foods.length}/${(state.db.ffqCat || []).length}` : null;
     if (sig && sig !== state.ffqMatchSig) { state.ffqMatchSig = sig; state.ffqMatchOpen = true; }
@@ -336,7 +340,7 @@ export function viewData() {
   state.ingestError ? callout('error', `The data could not be processed: ${state.ingestError}`) : null,
   ing ? readyBar(ing) : null,
   sheetDialog(),
-  state.ffqMatchOpen ? ffqMatchWindow() : null);
+  state.drFilterOpen ? drFilterWindow() : state.ffqMatchOpen ? ffqMatchWindow() : null);
 }
 
 function readyBar(ing) {
@@ -345,6 +349,7 @@ function readyBar(ing) {
   return h('div', { class: 'ready-bar', role: 'status' },
     h('div', { style: { fontSize: '24px' } }, '✓'),
     h('div', { class: 'facts' }, fact(c.participants, 'participants'), fact(c.drDays, '24-h recall days'), fact(c.ffq, 'with FFQ'), fact(c.repeat, 'with 2+ recalls'), fact(ing.nutrientsPresent.length, 'nutrients'), fact(ing.issues.length, 'notes to review')),
+    state.files.some((f) => f.role === 'dr_items') ? h('button', { class: 'btn ghost on-dark', onclick: () => { state.drFilterOpen = true; render(); } }, 'Recall rows used') : null,
     state.files.some((f) => f.role === 'ffq_items') && state.dbIndex ? h('button', { class: 'btn ghost on-dark', onclick: () => { state.ffqMatchOpen = true; render(); } }, 'FFQ matching') : null,
     h('button', { class: 'btn', onclick: () => go('check') }, 'Continue →'));
 }
@@ -362,6 +367,7 @@ function fileRow(f) {
       h('div', { class: 'row-inline', style: { margin: 0 } },
         f.role === 'ignore' ? badge('not used', '') : miss.length ? badge('needs attention', 'bad') : badge('ready', 'ok'),
         h('button', { class: 'btn small', 'aria-expanded': open, onclick: () => { state.openFile = open ? null : f.id; render(); } }, open ? 'Close' : 'Review columns'),
+        f.role === 'dr_items' && f.mapping ? h('button', { class: 'btn small', onclick: () => { state.drFilterOpen = true; render(); } }, f.mapping.filterCol ? `Rows used: ${usedLabel(f)}` : 'Rows used') : null,
         f.role === 'ffq_items' && state.dbIndex && !missingFor(f).length ? h('button', { class: 'btn small', onclick: () => { state.ffqMatchOpen = true; render(); } }, 'Category matching') : null,
         f.workbook && f.workbook.length > 1 && state.files.filter((x) => x.workbook === f.workbook).length < f.workbook.length
           ? h('button', { class: 'btn small ghost', title: 'Use another sheet of this workbook as an additional file', onclick: () => addAnotherSheet(f) }, '+ Sheet') : null,
@@ -469,4 +475,50 @@ function ffqMatchWindow() {
       h('td', null, select([[FFQ_NO_MATCH, '— no nutrient values (counted as 0) —'], ...dbCats.map((c) => [c, c])], r.chosen, (v) => set(r, v), { class: r.chosen === FFQ_NO_MATCH ? 'missing' : '', 'aria-label': `Database category for ${r.label}` })),
       h('td', null, howBadge(r)),
       h('td', { class: 'num' }, r.chosen === FFQ_NO_MATCH ? '–' : fmtNum(per1g(r.chosen)))))))) : h('p', { class: 'muted' }, 'No FFQ categories were found. Check the "Food category" column of the FFQ file (Review columns).'));
+}
+
+// ---------- which 24-h recall rows are used (meals only, not breastfeeding / medicine / supplements) ----------
+function usedLabel(f) {
+  const m = f.mapping;
+  const vals = columnValues(f.records, m.filterCol);
+  const ex = new Set((m.filterExclude || []).map((v) => matchKeyUI(v === BLANK_VALUE ? '' : v)));
+  return `${vals.filter((v) => !ex.has(v.key)).length} of ${vals.length}`;
+}
+
+function drFilterWindow() {
+  const files = state.files.filter((f) => f.role === 'dr_items' && f.mapping);
+  if (!files.length) return null;
+  const close = () => { state.drFilterOpen = false; render(); };
+  const apply = () => { saveLocal(); dataChanged(); render(); };
+  const fileBlock = (f) => {
+    const m = f.mapping;
+    const vals = columnValues(f.records, m.filterCol);
+    const auto = new Set(autoExcludeValues(f.records, m.filterCol).map((v) => matchKeyUI(v)));
+    const ex = new Set((m.filterExclude || []).map((v) => matchKeyUI(v === BLANK_VALUE ? '' : v)));
+    const used = vals.filter((v) => !ex.has(v.key));
+    const nUsed = used.reduce((a, v) => a + v.n, 0);
+    const setEx = (list) => { m.filterExclude = list; apply(); };
+    const toggle = (v, on) => setEx(on ? (m.filterExclude || []).filter((x) => matchKeyUI(x === BLANK_VALUE ? '' : x) !== v.key) : [...(m.filterExclude || []), v.value]);
+    const cols = filterableColumns(f.columns, f.records);
+    return h('div', { class: 'filter-file' },
+      files.length > 1 ? h('h3', null, `${f.name}${f.sheet ? ` — sheet “${f.sheet}”` : ''}`) : null,
+      h('div', { class: 'row-inline' }, h('span', { class: 'muted' }, 'Choose rows by the column '),
+        select([['', '— use all rows —'], ...cols.map((c) => [c, c])], m.filterCol || '', (v) => { m.filterCol = v || null; m.filterExclude = v ? autoExcludeValues(f.records, v) : []; apply(); }, { 'aria-label': 'Column used to choose rows' })),
+      m.filterCol ? h('div', { class: 'table-wrap' }, h('table', { class: 'data' },
+        h('thead', null, h('tr', null, h('th', null, 'Use'), h('th', null, m.filterCol), h('th', { class: 'num' }, 'Rows'), h('th', null, ''))),
+        h('tbody', null, vals.map((v) => h('tr', { class: ex.has(v.key) ? 'muted-row' : 'selected' },
+          h('td', null, h('input', { type: 'checkbox', checked: !ex.has(v.key), 'aria-label': `Use ${v.value}`, onchange: (e) => toggle(v, e.target.checked) })),
+          h('td', null, ex.has(v.key) ? h('s', null, v.value) : h('b', null, v.value)),
+          h('td', { class: 'num' }, fmtNum(v.n, 0)),
+          h('td', null, auto.has(v.key) ? badge(ex.has(v.key) ? 'left out automatically' : 'normally left out — included by you', ex.has(v.key) ? 'warn' : 'info') : ex.has(v.key) ? badge('left out by you', 'info') : null)))))) : null,
+      m.filterCol ? h('p', null, h('b', null, `${used.length} of ${vals.length} ${m.filterCol} values used`), ` — ${fmtNum(nUsed, 0)} of ${fmtNum(f.records.length, 0)} rows go into the nutrient calculation.`,
+        h('span', { class: 'btn-row inline' },
+          h('button', { class: 'btn small ghost', onclick: () => setEx(autoExcludeValues(f.records, m.filterCol)) }, 'Automatic selection'),
+          h('button', { class: 'btn small ghost', onclick: () => setEx([]) }, 'Use all'))) : h('p', { class: 'muted' }, `All ${fmtNum(f.records.length, 0)} rows are used.`));
+  };
+  return modal({
+    title: 'Which 24-h recall rows go into the calculation?', wide: true, onClose: close,
+    sub: 'Only food eaten as meals should normally count. Rows such as breastfeeding, medicines and supplements are left out automatically; tick or untick any type to change this. Spellings that differ only in spaces or capital letters are counted together.',
+    footer: [h('button', { class: 'btn primary', onclick: close }, 'Use the selected rows')],
+  }, files.map(fileBlock));
 }

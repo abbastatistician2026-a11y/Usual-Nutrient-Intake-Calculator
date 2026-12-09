@@ -38,6 +38,8 @@ export const state = {
   exportOpts: { details: false, drPerDay: false, plotNutrients: [], plotKinds: { compare: true, assumptions: false, usual: true }, modelSheet: false },
   ffqCatMap: {}, // FFQ category in the data (letters-only key) → nutrient-database category chosen by the user
   ffqMatchOpen: false,
+  drFilterOpen: false,
+  drFilterSig: null,
   ffqMatchSig: null,
   sheetQueue: [], // workbooks waiting for the user to choose their sheets
   busy: null,

@@ -285,3 +285,7 @@ table.data td select.compact { padding: 3px 6px; font-size: 12.5px; min-width: 0
 .modal-foot { margin-top: 14px; }
 .modal table.data td select.missing { border-color: #f59e0b; background: #fffbeb; }
 .ready-bar .btn.on-dark { background: transparent; color: #fff; border-color: rgba(255,255,255,.7); }
+tr.muted-row td { color: var(--muted, #6b7280); background: #f8fafc; }
+.filter-file + .filter-file { margin-top: 18px; border-top: 1px solid #e5e7eb; padding-top: 12px; }
+.filter-file h3 { margin: 4px 0 8px; font-size: 15px; }
+.btn-row.inline { display: inline-flex; gap: 6px; margin-left: 10px; }

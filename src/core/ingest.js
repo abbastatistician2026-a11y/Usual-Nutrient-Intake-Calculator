@@ -40,6 +40,49 @@ export function isRecognisedSheet(columns, records, catalogue) {
   return has(DR_ITEM_SIGNS) >= 3 || has(FFQ_ITEM_SIGNS) >= 3 || has(ANTHRO_SIGNS) >= 2 || (nut >= 2 && !!findColumn(columns, ID_CANDIDATES));
 }
 
+// ---------- which 24-h recall rows are used (e.g. meals only, not breastfeeding / medicine / supplements) ----------
+/** Values of a row-type column that are left out automatically. */
+export const DR_EXCLUDE_RE = /breast|\bbf\b|medic|drug|tablet|capsule|syrup|supplement|vitamin|mineral|\bifa\b|\bors\b|deworm|sachet|micronutrient|\bmnp\b/i;
+export const BLANK_VALUE = '(blank)';
+const valueCache = new WeakMap();
+/** Distinct values of a column ([{value, key, n}], spellings that differ only in spaces/case/symbols counted together), most frequent first. */
+export function columnValues(records, col) {
+  if (!col) return [];
+  let byCol = valueCache.get(records);
+  if (!byCol) { byCol = new Map(); valueCache.set(records, byCol); }
+  if (byCol.has(col)) return byCol.get(col);
+  const m = new Map();
+  for (const r of records) {
+    const v = str(r[col]);
+    const k = matchKey(v);
+    if (!m.has(k)) m.set(k, { value: v || BLANK_VALUE, key: k, n: 0 });
+    m.get(k).n++;
+  }
+  const out = [...m.values()].sort((a, b) => b.n - a.n || a.value.localeCompare(b.value));
+  byCol.set(col, out);
+  return out;
+}
+/** Values excluded automatically (breastfeeding, medicine, supplements …). */
+export function autoExcludeValues(records, col) {
+  return columnValues(records, col).filter((v) => DR_EXCLUDE_RE.test(v.value.replace(/[_-]+/g, ' '))).map((v) => v.value);
+}
+/** Columns that can be used to choose rows: few distinct values, not numbers. */
+export function filterableColumns(columns, records) {
+  return columns.filter((c) => {
+    const vals = columnValues(records, c);
+    return vals.length >= 2 && vals.length <= 40;
+  });
+}
+function defaultRowFilter(columns, records, mealCol) {
+  let col = mealCol;
+  if (!col || !autoExcludeValues(records, col).length) {
+    // a column such as "Item type" whose values include breastfeeding / medicine / supplements
+    const other = filterableColumns(columns, records).find((c) => autoExcludeValues(records, c).length);
+    if (other) col = other;
+  }
+  return { filterCol: col || null, filterExclude: col ? autoExcludeValues(records, col) : [] };
+}
+
 /** Suggested column mapping for a file of a given layout. */
 export function suggestMapping(layout, columns, records, catalogue) {
   const f = (c) => findColumn(columns, c);
@@ -74,6 +117,7 @@ export function suggestMapping(layout, columns, records, catalogue) {
       qtyCol: f(['Qty', 'Quantity', 'Amount', 'Portion']),
       unitCol: f(['Unit', 'Units', 'Portion_unit']),
       mealCol: f(['Meal_type', 'Meal type', 'Meal']),
+      ...defaultRowFilter(columns, records, f(['Meal_type', 'Meal type', 'Meal'])),
     };
   }
   if (layout === 'ffq_items') {
@@ -186,10 +230,16 @@ export function processIntake(files, { catalogue, dbIndex, idClean, ffqCatMap = 
     } else if (m.layout === 'dr_items') {
       if (!dbIndex) { issues.push({ file: file.name, severity: 'Error', issue: 'Item-level recall data needs the Recipe & Nutrient database. Load it in step 1.' }); continue; }
       dbIndex.keys.forEach((k) => nutrientsSeen.add(k));
+      const excl = new Set(m.filterCol ? (m.filterExclude || []).map((v) => (v === BLANK_VALUE ? '' : matchKey(v))) : []);
+      const left = new Map();
       file.records.forEach((r, i) => {
         const pid = idClean(r[m.idCol]);
         if (!pid) return;
         recInfo(r, pid);
+        if (excl.size) {
+          const v = str(r[m.filterCol]);
+          if (excl.has(matchKey(v))) { left.set(v || BLANK_VALUE, (left.get(v || BLANK_VALUE) || 0) + 1); return; }
+        }
         const dayKey = m.dayCol ? str(r[m.dayCol]) || '1' : '1';
         const o = getObs(pid, 'DR', dayKey, file.name);
         const code = m.codeCol ? r[m.codeCol] : '';
@@ -233,6 +283,7 @@ export function processIntake(files, { catalogue, dbIndex, idClean, ffqCatMap = 
         }
         items.push(row);
       });
+      if (left.size) issues.push({ file: file.name, severity: 'Info', issue: `Rows left out by "${m.filterCol}"`, detail: [...left].map(([v, n]) => `${v}: ${n}`).join('; ') });
     } else if (m.layout === 'ffq_items') {
       if (!dbIndex) { issues.push({ file: file.name, severity: 'Error', issue: 'Item-level FFQ data needs the Recipe & Nutrient database (FFQ category nutrients). Load it in step 1.' }); continue; }
       dbIndex.keys.forEach((k) => nutrientsSeen.add(k));
