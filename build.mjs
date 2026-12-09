@@ -14,6 +14,7 @@ const out = await build({
 });
 const js = out.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 const css = fs.readFileSync('src/ui/styles.css', 'utf8');
+const favicon = `data:image/svg+xml,${encodeURIComponent(fs.readFileSync('assets/logo.svg', 'utf8').trim())}`;
 const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -21,6 +22,7 @@ const html = `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' blob: data:; worker-src blob:; base-uri 'none'; form-action 'none'">
 <title>Usual Intake Calculator</title>
+<link rel="icon" type="image/svg+xml" href="${favicon}">
 <style>${css}</style>
 </head>
 <body>

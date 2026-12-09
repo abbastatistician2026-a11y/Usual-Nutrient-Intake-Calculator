@@ -1,17 +1,21 @@
-// Lightweight SVG charts with hover tooltips.
-// Categorical colours follow a validated colour-blind-safe order (blue, orange, aqua);
-// identity is never colour-only: every multi-series chart has a legend.
+// Self-contained SVG charts (title, legend and styles inline) with hover tooltips.
+// The same SVG is shown in the app and rasterised to PNG for the Excel "Plots" sheet.
+// Colours follow a fixed, colour-blind-checked categorical order and are tied to the entity
+// (Gamma = blue, Log-normal = orange, Normal = aqua), never to rank. Identity is never colour
+// alone: every multi-series chart has a legend, and normal-model lines are also dashed.
 import { h } from './dom.js';
 import { kde, mean } from '../stats/describe.js';
 
 export const COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
-const W = 560, H = 300, M = { t: 16, r: 16, b: 44, l: 58 };
+export const MODEL_COLORS = { gamma: '#257de0', lognormal: '#f47230', normal: '#00b894' };
+export const MODEL_NAMES = { gamma: 'Gamma', lognormal: 'Log-normal', normal: 'Normal' };
+const INK = '#0f172a', INK2 = '#475569', GRID = '#e8ecf1', AXIS = '#94a3b8', NEUTRAL = '#cbd5e1';
+const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
 
 function niceTicks(lo, hi, n = 5) {
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) return [];
   if (lo === hi) { lo -= 1; hi += 1; }
-  const span = hi - lo;
-  const step0 = span / n;
+  const step0 = (hi - lo) / n;
   const mag = Math.pow(10, Math.floor(Math.log10(step0)));
   const err = step0 / mag;
   const step = (err >= 7.5 ? 10 : err >= 3.5 ? 5 : err >= 1.5 ? 2 : 1) * mag;
@@ -19,7 +23,7 @@ function niceTicks(lo, hi, n = 5) {
   for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(Math.abs(v) < step * 1e-9 ? 0 : v);
   return out;
 }
-function tickLabel(v) {
+export function tickLabel(v) {
   const a = Math.abs(v);
   if (a >= 10000) return v.toLocaleString(undefined, { maximumFractionDigits: 0 });
   if (a >= 100) return v.toFixed(0);
@@ -27,217 +31,309 @@ function tickLabel(v) {
   if (a === 0) return '0';
   return String(Number(v.toPrecision(2)));
 }
+const txt = (x, y, s, o = {}) => h('svg:text', { x, y, fill: o.fill || INK2, 'font-size': o.size || 11, 'font-weight': o.weight || null, 'text-anchor': o.anchor || 'start', transform: o.transform || null, 'font-family': FONT }, s);
 
-function frame({ xLo, xHi, yLo, yHi, xLabel, yLabel, width = W, height = H }) {
+/**
+ * Chart canvas: title + legend + plot frame. Returns helpers to draw in data coordinates.
+ */
+function canvas({ title, legend = [], xLo, xHi, yLo, yHi, xLabel, yLabel, width = 600, height = 340, xTicks = true, margin = {} }) {
+  const legendRows = legendLayout(legend, width - 32);
+  const top = (title ? 34 : 10) + legendRows.length * 20 + (legendRows.length ? 6 : 0);
+  const M = { t: top, r: 18, b: 46, l: 60, ...margin };
   const iw = width - M.l - M.r, ih = height - M.t - M.b;
   const sx = (v) => M.l + ((v - xLo) / (xHi - xLo || 1)) * iw;
   const sy = (v) => M.t + ih - ((v - yLo) / (yHi - yLo || 1)) * ih;
-  const svg = h('svg:svg', { viewBox: `0 0 ${width} ${height}`, class: 'chart', role: 'img' });
-  const g = h('svg:g', { class: 'axes' });
+  const svg = h('svg:svg', { viewBox: `0 0 ${width} ${height}`, width, height, class: 'chart', role: 'img', 'aria-label': title || 'chart', 'font-family': FONT, style: 'max-width:100%;height:auto' });
+  svg.appendChild(h('svg:rect', { x: 0, y: 0, width, height, fill: '#ffffff' }));
+  if (title) svg.appendChild(txt(16, 22, title, { fill: INK, size: 14, weight: 600 }));
+  legendRows.forEach((row, ri) => {
+    let x = 16;
+    const y = (title ? 34 : 10) + ri * 20 + 10;
+    for (const it of row) {
+      if (it.kind === 'line') svg.appendChild(h('svg:line', { x1: x, x2: x + 18, y1: y, y2: y, stroke: it.color, 'stroke-width': 2.5, 'stroke-dasharray': it.dash ? '5 3' : null, 'stroke-linecap': 'round' }));
+      else if (it.kind === 'dot') svg.appendChild(h('svg:circle', { cx: x + 9, cy: y, r: 4.5, fill: it.color }));
+      else svg.appendChild(h('svg:rect', { x, y: y - 6, width: 18, height: 12, rx: 3, fill: it.color }));
+      svg.appendChild(txt(x + 24, y + 4, it.name, { fill: INK, size: 12 }));
+      x += it.w;
+    }
+  });
+  const g = h('svg:g');
   for (const t of niceTicks(yLo, yHi)) {
-    if (t < yLo || t > yHi) continue;
-    g.appendChild(h('svg:line', { x1: M.l, x2: width - M.r, y1: sy(t), y2: sy(t), class: 'grid' }));
-    g.appendChild(h('svg:text', { x: M.l - 6, y: sy(t) + 4, 'text-anchor': 'end', class: 'tick' }, tickLabel(t)));
+    if (t < yLo - 1e-12 || t > yHi + 1e-12) continue;
+    g.appendChild(h('svg:line', { x1: M.l, x2: width - M.r, y1: sy(t), y2: sy(t), stroke: GRID, 'stroke-width': 1 }));
+    g.appendChild(txt(M.l - 8, sy(t) + 4, tickLabel(t), { anchor: 'end' }));
   }
-  for (const t of niceTicks(xLo, xHi, 6)) {
-    if (t < xLo || t > xHi) continue;
-    g.appendChild(h('svg:line', { x1: sx(t), x2: sx(t), y1: M.t + ih, y2: M.t + ih + 4, class: 'axis' }));
-    g.appendChild(h('svg:text', { x: sx(t), y: M.t + ih + 17, 'text-anchor': 'middle', class: 'tick' }, tickLabel(t)));
+  if (xTicks) {
+    for (const t of niceTicks(xLo, xHi, 6)) {
+      if (t < xLo - 1e-12 || t > xHi + 1e-12) continue;
+      g.appendChild(h('svg:line', { x1: sx(t), x2: sx(t), y1: M.t + ih, y2: M.t + ih + 4, stroke: AXIS }));
+      g.appendChild(txt(sx(t), M.t + ih + 17, tickLabel(t), { anchor: 'middle' }));
+    }
   }
-  g.appendChild(h('svg:line', { x1: M.l, x2: width - M.r, y1: M.t + ih, y2: M.t + ih, class: 'axis' }));
-  if (xLabel) g.appendChild(h('svg:text', { x: M.l + iw / 2, y: height - 6, 'text-anchor': 'middle', class: 'label' }, xLabel));
-  if (yLabel) g.appendChild(h('svg:text', { x: 14, y: M.t + ih / 2, 'text-anchor': 'middle', transform: `rotate(-90 14 ${M.t + ih / 2})`, class: 'label' }, yLabel));
+  g.appendChild(h('svg:line', { x1: M.l, x2: width - M.r, y1: M.t + ih, y2: M.t + ih, stroke: AXIS, 'stroke-width': 1 }));
+  if (xLabel) g.appendChild(txt(M.l + iw / 2, height - 8, xLabel, { anchor: 'middle', fill: INK, size: 12 }));
+  if (yLabel) g.appendChild(txt(16, M.t + ih / 2, yLabel, { anchor: 'middle', fill: INK, size: 12, transform: `rotate(-90 16 ${M.t + ih / 2})` }));
   svg.appendChild(g);
-  return { svg, sx, sy, iw, ih };
+  return { svg, sx, sy, iw, ih, M, width, height };
 }
 
-function legend(items) {
-  return h('div', { class: 'legend' }, items.map((it) => h('span', { class: 'legend-item' },
-    h('span', { class: `swatch ${it.dash ? 'dash' : ''}`, style: { background: it.dash ? 'transparent' : it.color, borderColor: it.color } }), it.name)));
+function legendLayout(items, maxW) {
+  const rows = [];
+  let row = [], w = 0;
+  for (const it of items) {
+    const iw = 30 + it.name.length * 6.6 + 18;
+    if (w + iw > maxW && row.length) { rows.push(row); row = []; w = 0; }
+    row.push({ ...it, w: iw });
+    w += iw;
+  }
+  if (row.length) rows.push(row);
+  return rows;
 }
 
-function wrap(title, svg, legendEl, tipEl, note) {
-  return h('figure', { class: 'chart-box' }, title ? h('figcaption', null, title) : null, legendEl, h('div', { class: 'chart-area' }, svg, tipEl), note ? h('p', { class: 'muted small' }, note) : null);
+function figure(svg, tip, note, exportInfo) {
+  const fig = h('figure', { class: 'chart-box' }, h('div', { class: 'chart-area' }, svg, tip), note ? h('figcaption', { class: 'chart-note' }, note) : null);
+  fig._svg = svg;
+  fig._export = exportInfo;
+  return fig;
 }
-
-function tooltip() {
-  return h('div', { class: 'chart-tip', hidden: true });
-}
+function tooltip() { return h('div', { class: 'chart-tip', hidden: true }); }
 function showTip(tip, svg, evt, html) {
   const r = svg.getBoundingClientRect();
   tip.hidden = false;
   tip.innerHTML = html;
   const x = evt.clientX - r.left, y = evt.clientY - r.top;
-  tip.style.left = `${Math.min(x + 12, r.width - 170)}px`;
-  tip.style.top = `${Math.max(0, y - 10)}px`;
+  tip.style.left = `${Math.min(x + 14, r.width - 190)}px`;
+  tip.style.top = `${Math.max(0, y - 12)}px`;
 }
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const path = (pts, sx, sy) => pts.map((p, j) => `${j ? 'L' : 'M'}${sx(p[0]).toFixed(1)},${sy(p[1]).toFixed(1)}`).join('');
+const notEnough = (msg = 'Not enough data to draw this chart.') => h('p', { class: 'muted small' }, msg);
 
-/** Kernel density curves for several series, with dashed mean lines and a crosshair tooltip. */
-export function densityChart(series, { title = '', xLabel = '', clipZero = true } = {}) {
-  const s = series.filter((x) => x.values.filter(Number.isFinite).length >= 3);
-  if (!s.length) return h('p', { class: 'muted' }, 'Not enough data to draw the distribution.');
-  const all = s.flatMap((x) => x.values.filter(Number.isFinite));
-  let lo = Math.min(...all), hi = Math.max(...all);
-  const pad = (hi - lo) * 0.08;
-  lo = clipZero ? Math.max(0, lo - pad) : lo - pad; hi += pad;
-  const curves = s.map((x) => ({ ...x, pts: kde(x.values, 160, lo, hi), m: mean(x.values.filter(Number.isFinite)) }));
-  const yHi = Math.max(...curves.flatMap((c) => c.pts.map((p) => p[1]))) * 1.08;
-  const { svg, sx, sy, ih } = frame({ xLo: lo, xHi: hi, yLo: 0, yHi, xLabel, yLabel: 'Density' });
-  curves.forEach((c, i) => {
-    const color = c.color || COLORS[i];
-    const d = c.pts.map((p, j) => `${j ? 'L' : 'M'}${sx(p[0]).toFixed(1)},${sy(p[1]).toFixed(1)}`).join('');
-    svg.appendChild(h('svg:path', { d: `${d}L${sx(hi)},${sy(0)}L${sx(lo)},${sy(0)}Z`, fill: color, 'fill-opacity': 0.12, stroke: 'none' }));
-    svg.appendChild(h('svg:path', { d, fill: 'none', stroke: color, 'stroke-width': 2 }));
-    svg.appendChild(h('svg:line', { x1: sx(c.m), x2: sx(c.m), y1: M.t, y2: M.t + ih, stroke: color, 'stroke-width': 1.5, 'stroke-dasharray': '5 4' }));
-  });
-  const tip = tooltip();
-  const cross = h('svg:line', { y1: M.t, y2: M.t + ih, class: 'crosshair', visibility: 'hidden' });
-  svg.appendChild(cross);
-  const hit = h('svg:rect', { x: M.l, y: M.t, width: W - M.l - M.r, height: ih, fill: 'transparent' });
-  hit.addEventListener('mousemove', (e) => {
-    const r = svg.getBoundingClientRect();
-    const px = ((e.clientX - r.left) / r.width) * W;
-    const xv = lo + ((px - M.l) / (W - M.l - M.r)) * (hi - lo);
-    cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
-    const rows = curves.map((c, i) => {
-      const k = Math.round(((xv - lo) / (hi - lo)) * 159);
-      const p = c.pts[Math.max(0, Math.min(159, k))];
-      return `<div><span class="dot" style="background:${c.color || COLORS[i]}"></span>${c.name}: density ${p ? p[1].toPrecision(3) : '–'} · mean ${tickLabel(c.m)}</div>`;
-    });
-    showTip(tip, svg, e, `<b>${tickLabel(xv)}</b>${rows.join('')}`);
-  });
-  hit.addEventListener('mouseleave', () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); });
-  svg.appendChild(hit);
-  return wrap(title, svg, legend([...curves.map((c, i) => ({ name: c.name, color: c.color || COLORS[i] }))]), tip, 'Dashed lines mark each mean.');
-}
-
-/** Histogram with optional fitted density curves. */
-export function histogramChart(values, { title = '', xLabel = '', curves = [], bins = null, flags = null } = {}) {
+/** Histogram of observed values with model-implied density curves (and optional flagged values). */
+export function histogramChart(values, { title = '', xLabel = '', curves = [], flags = null, bins = null, note = '' } = {}) {
   const v = values.filter(Number.isFinite);
-  if (v.length < 2) return h('p', { class: 'muted' }, 'Not enough data.');
-  const lo = Math.min(...v), hi = Math.max(...v);
-  const nb = bins || Math.min(40, Math.max(8, Math.ceil(Math.sqrt(v.length))));
+  if (v.length < 3) return notEnough();
+  const sorted = v.slice().sort((a, b) => a - b);
+  const lo = Math.min(0, sorted[0]);
+  const hi = sorted[Math.floor(0.995 * (sorted.length - 1))] * 1.04 || sorted[sorted.length - 1];
+  const nb = bins || Math.min(36, Math.max(10, Math.ceil(Math.sqrt(v.length) * 1.2)));
   const bw = (hi - lo) / nb || 1;
   const counts = new Array(nb).fill(0), flagged = new Array(nb).fill(0);
+  let beyond = 0;
   values.forEach((x, i) => {
     if (!Number.isFinite(x)) return;
-    const b = Math.min(nb - 1, Math.floor((x - lo) / bw));
+    if (x > hi) { beyond++; return; }
+    const b = Math.min(nb - 1, Math.max(0, Math.floor((x - lo) / bw)));
     counts[b]++;
     if (flags && flags[i]) flagged[b]++;
   });
   const dens = counts.map((c) => c / (v.length * bw));
-  const curvePts = curves.map((c) => ({ ...c, pts: Array.from({ length: 120 }, (_, i) => { const x = lo + ((hi - lo) * i) / 119; return [x, c.f(x)]; }) }));
-  const yHi = Math.max(...dens, ...curvePts.flatMap((c) => c.pts.map((p) => (Number.isFinite(p[1]) ? p[1] : 0)))) * 1.08;
-  const { svg, sx, sy } = frame({ xLo: lo, xHi: hi, yLo: 0, yHi, xLabel, yLabel: 'Density' });
+  const cv = curves.map((c) => ({ ...c, pts: (c.pts || []).filter((p) => p[0] >= lo && p[0] <= hi && Number.isFinite(p[1])) }));
+  const yHi = Math.max(...dens, ...cv.flatMap((c) => c.pts.map((p) => p[1]))) * 1.08 || 1;
+  const legend = [{ name: flags ? 'All participants' : 'Observed', color: NEUTRAL, kind: 'bar' }];
+  if (flags) legend.push({ name: 'Flagged', color: '#ec4647', kind: 'bar' });
+  cv.forEach((c) => legend.push({ name: c.name, color: c.color, dash: c.dash, kind: 'line' }));
+  const { svg, sx, sy } = canvas({ title, legend, xLo: lo, xHi: hi, yLo: 0, yHi, xLabel, yLabel: 'Density' });
   const tip = tooltip();
   dens.forEach((d, i) => {
-    const x0 = sx(lo + i * bw), x1 = sx(lo + (i + 1) * bw);
-    const y = sy(d);
-    const bar = h('svg:rect', { x: x0 + 1, y, width: Math.max(0.5, x1 - x0 - 2), height: Math.max(0, sy(0) - y), fill: '#9dc8f7', rx: 2 });
-    bar.addEventListener('mousemove', (e) => showTip(tip, svg, e, `${tickLabel(lo + i * bw)} – ${tickLabel(lo + (i + 1) * bw)}<br>${counts[i]} values${flags ? `, ${flagged[i]} flagged` : ''}`));
+    const x0 = sx(lo + i * bw), x1 = sx(lo + (i + 1) * bw), y = sy(d);
+    const bar = h('svg:rect', { x: x0 + 1, y, width: Math.max(0.5, x1 - x0 - 2), height: Math.max(0, sy(0) - y), fill: NEUTRAL, rx: 2 });
+    bar.addEventListener('mousemove', (e) => showTip(tip, svg, e, `<b>${tickLabel(lo + i * bw)} – ${tickLabel(lo + (i + 1) * bw)}</b><br>${counts[i]} value(s)${flags ? `, ${flagged[i]} flagged` : ''}`));
     bar.addEventListener('mouseleave', () => { tip.hidden = true; });
     svg.appendChild(bar);
     if (flags && flagged[i]) {
-      const fy = sy((flagged[i] / (v.length * bw)));
+      const fy = sy(flagged[i] / (v.length * bw));
       svg.appendChild(h('svg:rect', { x: x0 + 1, y: fy, width: Math.max(0.5, x1 - x0 - 2), height: Math.max(0, sy(0) - fy), fill: '#ec4647', rx: 2, 'pointer-events': 'none' }));
     }
   });
-  curvePts.forEach((c, i) => {
-    const d = c.pts.filter((p) => Number.isFinite(p[1])).map((p, j) => `${j ? 'L' : 'M'}${sx(p[0]).toFixed(1)},${sy(Math.min(p[1], yHi)).toFixed(1)}`).join('');
-    svg.appendChild(h('svg:path', { d, fill: 'none', stroke: c.color || COLORS[i + 1], 'stroke-width': 2, 'stroke-dasharray': c.dash ? '6 4' : null }));
-  });
-  const leg = [{ name: flags ? 'All participants' : 'Observed', color: '#9dc8f7' }];
-  if (flags) leg.push({ name: 'Flagged', color: '#ec4647' });
-  curvePts.forEach((c, i) => leg.push({ name: c.name, color: c.color || COLORS[i + 1] }));
-  return wrap(title, svg, legend(leg), tip);
+  for (const c of cv) svg.appendChild(h('svg:path', { d: path(c.pts.map((p) => [p[0], Math.min(p[1], yHi)]), sx, sy), fill: 'none', stroke: c.color, 'stroke-width': 2.2, 'stroke-dasharray': c.dash ? '6 4' : null, 'stroke-linejoin': 'round', 'pointer-events': 'none' }));
+  const n2 = beyond ? `${beyond} value(s) above the 99.5th percentile are not drawn. ${note}` : note;
+  return figure(svg, tip, n2, { title });
 }
 
-/** Q–Q plot with identity reference line through the quartiles. */
-export function qqChart(points, { title = '', xLabel = 'Theoretical quantiles', yLabel = 'Observed quantiles' } = {}) {
-  const p = points.filter((q) => Number.isFinite(q[0]) && Number.isFinite(q[1]));
-  if (p.length < 3) return h('p', { class: 'muted' }, 'Not enough data.');
-  const xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
-  const lo = Math.min(...xs, ...ys), hi = Math.max(...xs, ...ys);
+/** Several Q–Q series on one plot with the identity line (e.g. normal scores of PIT values). */
+export function qqMultiChart(series, { title = '', xLabel = 'Expected (standard normal)', yLabel = 'Observed (normal score)', note = '', identity = true } = {}) {
+  const s = series.filter((x) => x.points && x.points.length >= 3);
+  if (!s.length) return notEnough();
+  const all = s.flatMap((x) => x.points);
+  const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
+  const lo = Math.max(-4.5, Math.min(...xs, ...ys)), hi = Math.min(4.5, Math.max(...xs, ...ys));
   const pad = (hi - lo) * 0.04;
-  const xLo = Math.min(...xs) - pad, xHi = Math.max(...xs) + pad, yLo = Math.min(...ys) - pad, yHi = Math.max(...ys) + pad;
-  const { svg, sx, sy } = frame({ xLo, xHi, yLo, yHi, xLabel, yLabel, width: 360, height: 300 });
-  // reference line through 1st and 3rd quartiles
+  const legend = s.map((x) => ({ name: x.name, color: x.color, kind: 'dot' }));
+  const { svg, sx, sy } = canvas({ title, legend: s.length > 1 ? legend : [], xLo: lo - pad, xHi: hi + pad, yLo: lo - pad, yHi: hi + pad, xLabel, yLabel, width: 600, height: 420 });
+  if (identity) svg.appendChild(h('svg:line', { x1: sx(lo - pad), y1: sy(lo - pad), x2: sx(hi + pad), y2: sy(hi + pad), stroke: '#64748b', 'stroke-width': 1.5, 'stroke-dasharray': '5 4' }));
+  const tip = tooltip();
+  for (const x of s) {
+    const step = Math.max(1, Math.floor(x.points.length / 400));
+    for (let i = 0; i < x.points.length; i += step) {
+      const p = x.points[i];
+      if (p[1] < lo - pad || p[1] > hi + pad) continue;
+      const c = h('svg:circle', { cx: sx(p[0]), cy: sy(p[1]), r: 3.4, fill: x.color, 'fill-opacity': 0.75, stroke: '#fff', 'stroke-width': 0.8 });
+      c.addEventListener('mousemove', (e) => showTip(tip, svg, e, `<b>${esc(x.name)}</b><br>expected ${tickLabel(p[0])}<br>observed ${tickLabel(p[1])}`));
+      c.addEventListener('mouseleave', () => { tip.hidden = true; });
+      svg.appendChild(c);
+    }
+  }
+  return figure(svg, tip, note, { title });
+}
+
+/** Q–Q plot with a reference line through the quartiles. */
+export function qqChart(points, { title = '', xLabel = 'Theoretical quantiles', yLabel = 'Observed quantiles', note = 'Points close to the dashed line support the assumption.' } = {}) {
+  const p = points.filter((q) => Number.isFinite(q[0]) && Number.isFinite(q[1]));
+  if (p.length < 3) return notEnough();
+  const xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
+  const px = (Math.max(...xs) - Math.min(...xs)) * 0.04 || 1, py = (Math.max(...ys) - Math.min(...ys)) * 0.04 || 1;
+  const xLo = Math.min(...xs) - px, xHi = Math.max(...xs) + px, yLo = Math.min(...ys) - py, yHi = Math.max(...ys) + py;
+  const { svg, sx, sy } = canvas({ title, xLo, xHi, yLo, yHi, xLabel, yLabel, width: 600, height: 380 });
   const i1 = Math.floor(p.length * 0.25), i3 = Math.floor(p.length * 0.75);
   const slope = (p[i3][1] - p[i1][1]) / (p[i3][0] - p[i1][0] || 1);
   const inter = p[i1][1] - slope * p[i1][0];
-  svg.appendChild(h('svg:line', { x1: sx(xLo), y1: sy(inter + slope * xLo), x2: sx(xHi), y2: sy(inter + slope * xHi), stroke: '#8a968f', 'stroke-width': 1.5, 'stroke-dasharray': '5 4', 'clip-path': 'none' }));
+  const clipY = (v) => Math.max(yLo, Math.min(yHi, v));
+  svg.appendChild(h('svg:line', { x1: sx(xLo), y1: sy(clipY(inter + slope * xLo)), x2: sx(xHi), y2: sy(clipY(inter + slope * xHi)), stroke: '#64748b', 'stroke-width': 1.5, 'stroke-dasharray': '5 4' }));
   const tip = tooltip();
-  const step = Math.max(1, Math.floor(p.length / 600));
+  const step = Math.max(1, Math.floor(p.length / 500));
   for (let i = 0; i < p.length; i += step) {
-    const c = h('svg:circle', { cx: sx(p[i][0]), cy: sy(p[i][1]), r: 3, fill: COLORS[0], 'fill-opacity': 0.7, stroke: '#fff', 'stroke-width': 0.8 });
+    const c = h('svg:circle', { cx: sx(p[i][0]), cy: sy(p[i][1]), r: 3.4, fill: COLORS[0], 'fill-opacity': 0.75, stroke: '#fff', 'stroke-width': 0.8 });
     c.addEventListener('mousemove', (e) => showTip(tip, svg, e, `theoretical ${tickLabel(p[i][0])}<br>observed ${tickLabel(p[i][1])}`));
     c.addEventListener('mouseleave', () => { tip.hidden = true; });
     svg.appendChild(c);
   }
-  svg.setAttribute('class', 'chart qq');
-  const fig = wrap(title, svg, null, tip, 'Points close to the dashed line support the distribution.');
-  return fig;
+  return figure(svg, tip, note, { title });
 }
 
-/** Scatter plot. */
-export function scatterChart(points, { title = '', xLabel = '', yLabel = '', note = '' } = {}) {
+/** Scatter plot with optional least-squares trend line. */
+export function scatterChart(points, { title = '', xLabel = '', yLabel = '', note = '', trend = true } = {}) {
   const p = points.filter((q) => Number.isFinite(q[0]) && Number.isFinite(q[1]));
-  if (p.length < 3) return h('p', { class: 'muted' }, 'Not enough data.');
+  if (p.length < 3) return notEnough();
   const xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
-  const px = (Math.max(...xs) - Math.min(...xs)) * 0.05 || 1, py = (Math.max(...ys) - Math.min(...ys)) * 0.05 || 1;
-  const { svg, sx, sy } = frame({ xLo: Math.min(...xs) - px, xHi: Math.max(...xs) + px, yLo: Math.min(0, Math.min(...ys) - py), yHi: Math.max(...ys) + py, xLabel, yLabel, width: 360, height: 300 });
+  const px = (Math.max(...xs) - Math.min(...xs)) * 0.05 || 1, py = (Math.max(...ys) - Math.min(...ys)) * 0.06 || 1;
+  const xLo = Math.min(...xs) - px, xHi = Math.max(...xs) + px;
+  const { svg, sx, sy } = canvas({ title, xLo, xHi, yLo: Math.min(0, Math.min(...ys) - py), yHi: Math.max(...ys) + py, xLabel, yLabel, width: 600, height: 380 });
   const tip = tooltip();
   for (const q of p) {
-    const c = h('svg:circle', { cx: sx(q[0]), cy: sy(q[1]), r: 3.5, fill: COLORS[0], 'fill-opacity': 0.6, stroke: '#fff', 'stroke-width': 0.8 });
-    c.addEventListener('mousemove', (e) => showTip(tip, svg, e, `${xLabel}: ${tickLabel(q[0])}<br>${yLabel}: ${tickLabel(q[1])}`));
+    const c = h('svg:circle', { cx: sx(q[0]), cy: sy(q[1]), r: 3.6, fill: COLORS[0], 'fill-opacity': 0.6, stroke: '#fff', 'stroke-width': 0.8 });
+    c.addEventListener('mousemove', (e) => showTip(tip, svg, e, `${esc(xLabel)}: ${tickLabel(q[0])}<br>${esc(yLabel)}: ${tickLabel(q[1])}`));
     c.addEventListener('mouseleave', () => { tip.hidden = true; });
     svg.appendChild(c);
   }
-  return wrap(title, svg, null, tip, note);
+  if (trend) {
+    const mx = mean(xs), my = mean(ys);
+    let sxy = 0, sxx = 0;
+    for (const q of p) { sxy += (q[0] - mx) * (q[1] - my); sxx += (q[0] - mx) ** 2; }
+    const b = sxx ? sxy / sxx : 0;
+    svg.appendChild(h('svg:line', { x1: sx(xLo), y1: sy(my + b * (xLo - mx)), x2: sx(xHi), y2: sy(my + b * (xHi - mx)), stroke: COLORS[1], 'stroke-width': 2, 'pointer-events': 'none' }));
+  }
+  return figure(svg, tip, note, { title });
 }
 
-/** Grouped vertical bars (e.g. observed vs expected counts). */
-export function groupedBarChart(categories, series, { title = '', xLabel = '', yLabel = '' } = {}) {
-  const yHi = Math.max(1, ...series.flatMap((s) => s.values)) * 1.1;
-  const { svg, sy, iw } = frame({ xLo: 0, xHi: 1, yLo: 0, yHi, xLabel, yLabel });
-  // remove numeric x ticks (categorical axis)
-  svg.querySelectorAll('.axes text.tick').forEach((t) => { if (Number(t.getAttribute('y')) > H - M.b) t.remove(); });
-  svg.querySelectorAll('.axes line.axis').forEach((l) => { if (l.getAttribute('x1') === l.getAttribute('x2')) l.remove(); });
+/** Grouped vertical bars (categories × series). */
+export function groupedBarChart(categories, series, { title = '', xLabel = '', yLabel = '', note = '', fmt = tickLabel } = {}) {
+  const vals = series.flatMap((s) => s.values).filter(Number.isFinite);
+  if (!vals.length) return notEnough();
+  const yHi = Math.max(1e-12, ...vals) * 1.12;
+  const width = 600;
+  const { svg, sy, iw, M, height } = canvas({ title, legend: series.length > 1 ? series.map((s) => ({ name: s.name, color: s.color, kind: 'bar' })) : [], xLo: 0, xHi: 1, yLo: 0, yHi, xLabel, yLabel, width, height: 340, xTicks: false });
   const band = iw / categories.length;
-  const bw = Math.min(28, (band * 0.7) / series.length);
+  const gap = 2;
+  const bw = Math.min(30, (band * 0.76 - gap * (series.length - 1)) / series.length);
   const tip = tooltip();
   categories.forEach((cat, ci) => {
-    const x0 = M.l + ci * band + (band - bw * series.length - 2 * (series.length - 1)) / 2;
+    const x0 = M.l + ci * band + (band - (bw * series.length + gap * (series.length - 1))) / 2;
     series.forEach((s, si) => {
       const v = s.values[ci];
-      const y = sy(v);
-      const r = h('svg:rect', { x: x0 + si * (bw + 2), y, width: bw, height: Math.max(0, sy(0) - y), fill: s.color || COLORS[si], rx: 3 });
-      r.addEventListener('mousemove', (e) => showTip(tip, svg, e, `${cat}<br>${s.name}: ${tickLabel(v)}`));
-      r.addEventListener('mouseleave', () => { tip.hidden = true; });
-      svg.appendChild(r);
+      if (!Number.isFinite(v)) return;
+      const y = sy(v), base = sy(0);
+      const x = x0 + si * (bw + gap);
+      const r = Math.min(4, bw / 2, base - y);
+      const d = `M${x},${base}V${y + r}Q${x},${y} ${x + r},${y}H${x + bw - r}Q${x + bw},${y} ${x + bw},${y + r}V${base}Z`;
+      const bar = h('svg:path', { d, fill: s.color });
+      bar.addEventListener('mousemove', (e) => showTip(tip, svg, e, `<b>${esc(cat)}</b><br>${esc(s.name)}: ${fmt(v)}`));
+      bar.addEventListener('mouseleave', () => { tip.hidden = true; });
+      svg.appendChild(bar);
     });
-    svg.appendChild(h('svg:text', { x: M.l + ci * band + band / 2, y: H - M.b + 17, 'text-anchor': 'middle', class: 'tick' }, cat));
+    svg.appendChild(txt(M.l + ci * band + band / 2, height - M.b + 17, cat, { anchor: 'middle' }));
   });
-  return wrap(title, svg, legend(series.map((s, i) => ({ name: s.name, color: s.color || COLORS[i] }))), tip);
+  return figure(svg, tip, note, { title });
 }
 
-/** Horizontal bars (single series), sorted as given. */
-export function horizontalBarChart(items, { title = '', valueLabel = '', unit = '' } = {}) {
-  const rowH = 24;
-  const height = M.t + items.length * rowH + 30;
-  const width = 620, left = 190;
+/** Horizontal bars (one series), in the given order. */
+export function horizontalBarChart(items, { title = '', valueLabel = '', unit = '', color = COLORS[0], note = '' } = {}) {
+  if (!items.length) return notEnough();
+  const rowH = 26, left = 200, width = 640;
+  const top = title ? 40 : 12;
+  const height = top + items.length * rowH + 14;
   const max = Math.max(1e-9, ...items.map((i) => i.value || 0));
-  const svg = h('svg:svg', { viewBox: `0 0 ${width} ${height}`, class: 'chart' });
+  const svg = h('svg:svg', { viewBox: `0 0 ${width} ${height}`, width, height, class: 'chart', role: 'img', 'aria-label': title, 'font-family': FONT, style: 'max-width:100%;height:auto' });
+  svg.appendChild(h('svg:rect', { x: 0, y: 0, width, height, fill: '#fff' }));
+  if (title) svg.appendChild(txt(16, 22, title, { fill: INK, size: 14, weight: 600 }));
   const tip = tooltip();
-  const scale = (v) => ((width - left - 70) * v) / max;
+  const scale = (v) => ((width - left - 80) * v) / max;
   items.forEach((it, i) => {
-    const y = M.t + i * rowH;
-    svg.appendChild(h('svg:text', { x: left - 8, y: y + 15, 'text-anchor': 'end', class: 'tick' }, it.label.length > 28 ? `${it.label.slice(0, 27)}…` : it.label));
-    const r = h('svg:rect', { x: left, y: y + 3, width: Math.max(1, scale(it.value || 0)), height: rowH - 8, fill: it.color || COLORS[0], rx: 3 });
-    r.addEventListener('mousemove', (e) => showTip(tip, svg, e, `${it.label}<br>${valueLabel}: ${tickLabel(it.value || 0)}${unit}`));
-    r.addEventListener('mouseleave', () => { tip.hidden = true; });
-    svg.appendChild(r);
-    svg.appendChild(h('svg:text', { x: left + scale(it.value || 0) + 6, y: y + 15, class: 'tick' }, `${tickLabel(it.value || 0)}${unit}`));
+    const y = top + i * rowH;
+    svg.appendChild(txt(left - 10, y + 16, it.label.length > 30 ? `${it.label.slice(0, 29)}…` : it.label, { anchor: 'end', fill: INK, size: 12 }));
+    const w = Math.max(2, scale(it.value || 0));
+    const bar = h('svg:rect', { x: left, y: y + 4, width: w, height: rowH - 9, rx: 4, fill: it.color || color });
+    bar.addEventListener('mousemove', (e) => showTip(tip, svg, e, `<b>${esc(it.label)}</b><br>${esc(valueLabel)}: ${tickLabel(it.value || 0)}${unit}`));
+    bar.addEventListener('mouseleave', () => { tip.hidden = true; });
+    svg.appendChild(bar);
+    svg.appendChild(txt(left + w + 6, y + 16, `${tickLabel(it.value || 0)}${unit}`, { fill: INK2, size: 11.5 }));
   });
-  return wrap(title, svg, null, tip);
+  return figure(svg, tip, note, { title });
+}
+
+/** Kernel density curves for several series, with dashed mean lines and a crosshair tooltip. */
+export function densityChart(series, { title = '', xLabel = '', note = 'Dashed vertical lines mark each mean.' } = {}) {
+  const s = series.filter((x) => x.values.filter(Number.isFinite).length >= 3);
+  if (!s.length) return notEnough();
+  const all = s.flatMap((x) => x.values.filter(Number.isFinite)).sort((a, b) => a - b);
+  let lo = Math.max(0, all[0] - (all[all.length - 1] - all[0]) * 0.05);
+  const hi = all[Math.floor(0.995 * (all.length - 1))] * 1.08 || all[all.length - 1];
+  if (lo >= hi) lo = 0;
+  const curves = s.map((x) => ({ ...x, pts: kde(x.values.filter(Number.isFinite), 160, lo, hi), m: mean(x.values.filter(Number.isFinite)) }));
+  const yHi = Math.max(...curves.flatMap((c) => c.pts.map((p) => p[1]))) * 1.08 || 1;
+  const { svg, sx, sy, M, ih, iw } = canvas({ title, legend: curves.map((c) => ({ name: c.name, color: c.color, kind: 'line' })), xLo: lo, xHi: hi, yLo: 0, yHi, xLabel, yLabel: 'Density' });
+  for (const c of curves) {
+    const d = path(c.pts, sx, sy);
+    svg.appendChild(h('svg:path', { d: `${d}L${sx(hi)},${sy(0)}L${sx(lo)},${sy(0)}Z`, fill: c.color, 'fill-opacity': 0.1, stroke: 'none' }));
+    svg.appendChild(h('svg:path', { d, fill: 'none', stroke: c.color, 'stroke-width': 2.2, 'stroke-linejoin': 'round' }));
+    if (c.m <= hi) svg.appendChild(h('svg:line', { x1: sx(c.m), x2: sx(c.m), y1: M.t, y2: M.t + ih, stroke: c.color, 'stroke-width': 1.5, 'stroke-dasharray': '5 4' }));
+  }
+  const tip = tooltip();
+  const cross = h('svg:line', { y1: M.t, y2: M.t + ih, stroke: '#64748b', 'stroke-dasharray': '3 3', visibility: 'hidden' });
+  svg.appendChild(cross);
+  const hit = h('svg:rect', { x: M.l, y: M.t, width: iw, height: ih, fill: 'transparent' });
+  const W = Number(svg.getAttribute('width'));
+  hit.addEventListener('mousemove', (e) => {
+    const r = svg.getBoundingClientRect();
+    const px = ((e.clientX - r.left) / r.width) * W;
+    const xv = lo + ((px - M.l) / iw) * (hi - lo);
+    cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
+    const k = Math.max(0, Math.min(159, Math.round(((xv - lo) / (hi - lo)) * 159)));
+    showTip(tip, svg, e, `<b>${tickLabel(xv)}</b>${curves.map((c) => `<div><span class="dot" style="background:${c.color}"></span>${esc(c.name)}: mean ${tickLabel(c.m)} · density ${c.pts[k][1].toPrecision(2)}</div>`).join('')}`);
+  });
+  hit.addEventListener('mouseleave', () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); });
+  svg.appendChild(hit);
+  return figure(svg, tip, note, { title });
+}
+
+/** Rasterise a chart SVG to PNG bytes (for Excel). */
+export async function svgToPng(svg, scale = 2) {
+  const w = Number(svg.getAttribute('width')), hgt = Number(svg.getAttribute('height'));
+  const clone = svg.cloneNode(true);
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  clone.removeAttribute('style');
+  clone.setAttribute('width', w);
+  clone.setAttribute('height', hgt);
+  const xml = new XMLSerializer().serializeToString(clone);
+  const img = new Image();
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = w * scale; c.height = hgt * scale;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+  return { png: new Uint8Array(await blob.arrayBuffer()), width: w, height: hgt };
 }

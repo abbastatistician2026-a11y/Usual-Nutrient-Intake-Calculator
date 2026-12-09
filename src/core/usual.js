@@ -17,6 +17,7 @@ import {
 } from '../stats/describe.js';
 import { digamma, trigamma } from '../stats/special.js';
 import { cholesky } from '../stats/optim.js';
+import { modelMetrics, akaikeWeights, mixturePdf } from '../stats/gof.js';
 
 export const DEFAULT_SETTINGS = {
   design: 'dr_ffq', // 'dr_ffq' (one 24-h recall + FFQ converted to a day) | 'multi_dr' (repeated 24-h recalls)
@@ -77,13 +78,18 @@ export function estimateNutrient(nutrient, obs, people, settings, label = nutrie
   if (nRepeat < S.minRepeatWarn) warnings.push(`Only ${nRepeat} participants have repeated measurements; at least ${S.minRepeatWarn} are recommended for stable variance estimates.`);
 
   // ---------- 2. zeros ----------
-  const y0 = rows.map((o) => o.values[nutrient]);
+  // Zero intakes are judged on the 24-h recall days (an FFQ converted to a daily intake is an
+  // average over a long period and is rarely zero, so it says nothing about non-consumption days).
+  const y0 = rows.filter((o) => o.instrument === 'DR').map((o) => o.values[nutrient]);
+  const yAll = rows.map((o) => o.values[nutrient]);
   const nZero = y0.filter((v) => v === 0).length;
-  const zeroPct = (100 * nZero) / y0.length;
-  const positives = y0.filter((v) => v > 0);
+  const zeroPct = y0.length ? (100 * nZero) / y0.length : 0;
+  const nZeroAll = yAll.filter((v) => v === 0).length;
+  const nZeroFFQ = nZeroAll - nZero;
+  const positives = yAll.filter((v) => v > 0);
   if (!positives.length) return { nutrient, label, error: 'All values are zero.', steps, warnings, zeroPct };
   let modelType, imputeValue = null;
-  if (nZero === 0) {
+  if (nZeroAll === 0) {
     modelType = 'one-part';
     say('Zero intakes', 'There are no zero intakes, so a one-part model is used on all values.');
   } else if (zeroPct <= S.zeroThresholdPct || !S.twoPart) {
@@ -93,7 +99,7 @@ export function estimateNutrient(nutrient, obs, people, settings, label = nutrie
     else if (S.imputeRule === 'fixed') imputeValue = S.imputeFixed;
     else imputeValue = mp / S.imputeDivisor;
     const why = zeroPct <= S.zeroThresholdPct
-      ? `${fmt(zeroPct, 2)}% of values are zero (${nZero} of ${y0.length}), which is at or below the ${S.zeroThresholdPct}% threshold.`
+      ? `${fmt(zeroPct, 2)}% of 24-h recall days have zero intake (${nZero} of ${y0.length})${nZeroFFQ ? ` and ${nZeroFFQ} FFQ value(s) are zero` : ''}, which is at or below the ${S.zeroThresholdPct}% threshold.`
       : `${fmt(zeroPct, 2)}% of values are zero, above the ${S.zeroThresholdPct}% threshold, but the two-part model is switched off in Settings.`;
     const rule = S.imputeRule === 'half_min' ? 'half of the smallest positive value' : S.imputeRule === 'fixed' ? 'a fixed value' : `mean of positive values ÷ ${S.imputeDivisor.toLocaleString()}`;
     say('Zero intakes', `${why} Gamma and log-normal models cannot use zeros, so each zero was replaced by ${rule} = ${fmtSig(imputeValue)}.`);
@@ -103,7 +109,7 @@ export function estimateNutrient(nutrient, obs, people, settings, label = nutrie
     if (zImp < -4) warnings.push(`The imputed value lies ${fmt(-zImp, 1)} SD below the mean on the log scale, so imputed zeros act as extreme low values and inflate the within-person variance. Consider "half of the smallest positive value" in Settings (sensitivity analysis).`);
   } else {
     modelType = 'two-part';
-    say('Zero intakes', `${fmt(zeroPct, 2)}% of values are zero (${nZero} of ${y0.length}), above the ${S.zeroThresholdPct}% threshold. The two-part mixture distribution method (Joseph et al. 2025) is used: the probability of consuming the nutrient on a day is modelled with a beta-binomial distribution, and the amount on consumption days with a gamma or log-normal mixed model.`);
+    say('Zero intakes', `${fmt(zeroPct, 2)}% of 24-h recall days have zero intake (${nZero} of ${y0.length}), above the ${S.zeroThresholdPct}% threshold. The two-part mixture distribution method (Joseph et al. 2025) is used: the probability of consuming the nutrient on a day is modelled with a beta-binomial distribution, and the amount on consumption days with a gamma or log-normal mixed model.`);
   }
 
   // ---------- 3. data for the amount model ----------
@@ -117,6 +123,10 @@ export function estimateNutrient(nutrient, obs, people, settings, label = nutrie
   const nRepeatAmt = [...amtPersons.values()].filter((a) => a.length >= 2).length;
   if (nRepeatAmt === 0) {
     return { nutrient, label, error: 'No participant has two or more positive intakes, so the within-person variance of the amount cannot be estimated.', steps, warnings, zeroPct };
+  }
+  if (modelType === 'two-part' && S.design === 'dr_ffq') {
+    say('Amount model data', `Positive 24-h recall values and positive FFQ values enter the amount model. An FFQ converted to a daily intake averages over consumption and non-consumption days, so it is systematically lower than the amount on a consumption day; ${S.instrumentEffect ? 'the FFQ fixed effect absorbs this difference (on average log of the probability of consumption) so it does not inflate the within-person variance' : 'the FFQ fixed effect is switched off, so this difference inflates the within-person variance'}.`);
+    if (!S.instrumentEffect) warnings.push('Two-part model with the FFQ fixed effect switched off: the FFQ/recall difference is treated as within-person variation.');
   }
   if (modelType === 'two-part' && nRepeatAmt < S.minRepeatWarn) warnings.push(`Only ${nRepeatAmt} participants have 2+ positive intakes for the amount model.`);
 
@@ -152,6 +162,20 @@ export function estimateNutrient(nutrient, obs, people, settings, label = nutrie
     if (!g.converged) warnings.push('Gamma model optimiser reported incomplete convergence; check estimates.');
   } catch (e) { warnings.push(`Gamma model failed: ${e.message}`); }
 
+  // goodness-of-fit metrics for every fitted model (same data, same scale)
+  const metrics = {};
+  for (const f of ['gamma', 'lognormal', 'normal']) {
+    const F0 = fits[f];
+    if (!F0) continue;
+    try {
+      const eta = design.X.map((x) => dotp(x, F0.beta));
+      const sw = f === 'gamma' ? trigamma(F0.shape) : F0.sigma2w;
+      metrics[f] = modelMetrics(f, { sigma2b: F0.sigma2b, sigma2w: sw, shape: F0.shape, logLik: F0.logLikY, k: F0.k }, yAmt, eta);
+      metrics[f].fitArgs = { sigma2b: F0.sigma2b, sigma2w: sw, shape: F0.shape };
+    } catch (e) { /* metrics are optional */ }
+  }
+  akaikeWeights(Object.values(metrics), [metrics.gamma, metrics.lognormal].filter(Boolean));
+
   // choose distribution
   const override = (S.distributionOverrides || {})[nutrient];
   const wanted = override || S.distribution;
@@ -184,9 +208,12 @@ export function estimateNutrient(nutrient, obs, people, settings, label = nutrie
   let consumption = null;
   const pIndex = new Map();
   if (modelType === 'two-part') {
-    const pids = [...perPerson.keys()];
-    const k = pids.map((p) => perPerson.get(p).filter((o) => o.values[nutrient] > 0).length);
-    const n = pids.map((p) => perPerson.get(p).length);
+    // Consumption frequency is counted on 24-h recall days only (Joseph et al. 2025 fit the
+    // beta-binomial to the number of positive recalls out of r recalls).
+    const pids = [...perPerson.keys()].filter((p) => perPerson.get(p).some((o) => o.instrument === 'DR'));
+    const drOf = (p) => perPerson.get(p).filter((o) => o.instrument === 'DR');
+    const k = pids.map((p) => drOf(p).filter((o) => o.values[nutrient] > 0).length);
+    const n = pids.map((p) => drOf(p).length);
     const bin = fitBinomial(k, n);
     const allOne = n.every((v) => v === 1);
     let bb = null;
@@ -196,7 +223,7 @@ export function estimateNutrient(nutrient, obs, people, settings, label = nutrie
     else if (S.consumptionModel === 'binomial') chosen = bin;
     else if (S.consumptionModel === 'auto') chosen = bb.aic <= bin.aic ? bb : bin;
     else chosen = bb;
-    if (allOne) warnings.push('Each participant has only one observation, so individual consumption probabilities cannot be estimated; the overall proportion is used.');
+    if (allOne) warnings.push('Each participant has only one 24-h recall, so the beta-binomial (person-to-person variation in the probability of consumption) cannot be estimated; every participant gets the observed proportion of consumption days. Repeated recalls on at least part of the sample are needed for individual probabilities.');
     const post = posteriorProbability(k, n, chosen);
     pids.forEach((p, i) => pIndex.set(p, { k: k[i], n: n[i], p: post[i] }));
     const freq = frequencyTable(k, n, chosen);
@@ -272,9 +299,9 @@ export function estimateNutrient(nutrient, obs, people, settings, label = nutrie
   if (modelType === 'two-part') say('Usual intake', 'Usual intake_i = p_i × amount_i (probability of consumption × usual amount on consumption days). Participants with no positive day get the population amount on consumption days multiplied by their (low) probability.');
 
   // ---------- 8. assumption diagnostics ----------
-  const diag = diagnostics({ family, F, amountRows, yAmt, logY, design, groups, nutrient, imputeValue, consumption, pIndex, perPerson, rows, S });
+  const diag = diagnostics({ metrics, family, F, amountRows, yAmt, logY, design, groups, nutrient, imputeValue, consumption, pIndex, perPerson, rows, S });
   return {
-    nutrient, label, modelType, family, zeroPct, nZero, nObs: rows.length, nPersons, nRepeat, nDR, nFFQ,
+    nutrient, label, modelType, family, zeroPct, nZero, nZeroFFQ, nObs: rows.length, metrics, nPersons, nRepeat, nDR, nFFQ,
     imputeValue, design: { names: design.names, dropped: design.dropped },
     fits: summariseFits(fits), chosen: summariseFit(family, F, sigma2w),
     consumption: consumption && {
@@ -290,7 +317,7 @@ function valueOf(o, nutrient, imp) {
   return v > 0 ? v : imp;
 }
 
-function diagnostics({ family, F, amountRows, yAmt, logY, design, groups, consumption, pIndex, perPerson, nutrient, rows, S }) {
+function diagnostics({ metrics, family, F, amountRows, yAmt, logY, design, groups, consumption, pIndex, perPerson, nutrient, rows, S }) {
   const d = {};
   // person-level random effects
   let re = [];
@@ -344,6 +371,14 @@ function diagnostics({ family, F, amountRows, yAmt, logY, design, groups, consum
   d.qqLogNormal = qqPoints(logY, 'normal', { mean: mean(logY), sd: sd(logY) });
   const g = fitGamma(yAmt);
   d.qqGamma = qqPoints(yAmt, 'gamma', g);
+  d.yAmt = yAmt;
+  try {
+    const sorted = yAmt.slice().sort((a, b) => a - b);
+    const hi = sorted[Math.floor(0.995 * (sorted.length - 1))] * 1.05, lo = 0;
+    const grid = Array.from({ length: 90 }, (_, i) => lo + ((hi - lo) * (i + 0.5)) / 90);
+    d.modelDensity = {};
+    for (const [f, m] of Object.entries(metrics || {})) d.modelDensity[f] = grid.map((x) => [x, mixturePdf(f, m.fitArgs, m.groups, x)]);
+  } catch (e) { /* optional */ }
   d.observedByInstrument = {
     DR: rows.filter((o) => o.instrument === 'DR').map((o) => o.values[nutrient]),
     FFQ: rows.filter((o) => o.instrument === 'FFQ').map((o) => o.values[nutrient]),

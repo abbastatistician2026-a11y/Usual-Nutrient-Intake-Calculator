@@ -4,43 +4,53 @@ import { defaultAdditions, defaultSubgroups, participantTable, applyAdditions, a
 import { defaultMethods } from '../core/outliers.js';
 import { DEFAULT_NUTRIENTS, nutrientLabel, isEnergyKey } from '../core/nutrients.js';
 
-const LS_KEY = 'usual-intake-calculator:v1';
+const LS_KEY = 'usual-intake-calculator:v2';
 
 export const state = {
   step: 'data',
   files: [],
+  openFile: null, // id of the file whose column mapping is expanded
   db: null,
   dbIndex: null,
   options: { idReplaceO: true, idStripSpaces: true },
   ingest: null,
+  ingestError: null,
   selectedNutrients: null, // Set of keys
   settings: { ...DEFAULT_SETTINGS },
   results: null,
+  resultsStale: false,
+  approved: false,
   runInfo: null,
   selectedNutrient: null,
-  detailTab: 'how',
+  modelTab: 'compare',
+  resultTab: 'how',
+  showSettings: false,
   additions: defaultAdditions(),
   methods: defaultMethods('Energy.Kcal'),
   subgroups: defaultSubgroups(),
   ear: {},
-  fgMode: 'item',
-  fgNutrient: 'Energy.Kcal',
   library: [],
   table: null,
   postLog: [],
   reports: [],
+  summarySet: null,
+  fg: { recipeMode: 'keep', ffqMap: null, selected: null, nutrients: null, results: null, stale: false, target: 80, view: null },
+  exportOpts: { details: false, drPerDay: false, plotNutrients: [], plotKinds: { compare: true, assumptions: false, usual: true }, modelSheet: false },
   busy: null,
 };
 
 let renderFn = () => {};
 export function onRender(fn) { renderFn = fn; }
 export function render() { renderFn(); }
+const enterHooks = {};
+export function onEnter(step, fn) { enterHooks[step] = fn; }
 export function go(step) {
   state.step = step;
   render();
   window.scrollTo(0, 0);
   const main = document.getElementById('main');
   if (main) main.focus({ preventScroll: true });
+  if (enterHooks[step]) setTimeout(enterHooks[step], 0);
 }
 
 export function catalogue() {
@@ -79,27 +89,36 @@ export function recomputePost() {
   state.table = rows;
 }
 
+/** Anything that changes the model invalidates the results (they must be re-checked and approved). */
+export function settingsChanged() {
+  if (state.results) state.resultsStale = true;
+  state.approved = false;
+  if (state.fg.results) state.fg.stale = true;
+  saveLocal();
+}
+
 // ---------- persistence of settings (never the data) ----------
+function persisted() {
+  return {
+    options: state.options, settings: state.settings, additions: state.additions, methods: state.methods,
+    subgroups: state.subgroups, ear: state.ear, library: state.library,
+    fg: { recipeMode: state.fg.recipeMode, target: state.fg.target },
+    exportOpts: { ...state.exportOpts, plotNutrients: [] },
+  };
+}
 export function saveLocal() {
-  try {
-    localStorage.setItem(LS_KEY, JSON.stringify({
-      options: state.options, settings: state.settings, additions: state.additions, methods: state.methods,
-      subgroups: state.subgroups, ear: state.ear, library: state.library, fgMode: state.fgMode,
-    }));
-  } catch (e) { /* storage may be unavailable for file:// pages */ }
+  try { localStorage.setItem(LS_KEY, JSON.stringify(persisted())); } catch (e) { /* storage may be unavailable */ }
 }
 export function loadLocal() {
   try {
     const raw = localStorage.getItem(LS_KEY);
-    if (!raw) return;
-    applyProject(JSON.parse(raw));
+    if (raw) applyProject(JSON.parse(raw));
   } catch (e) { /* ignore */ }
 }
 export function projectJson() {
   return {
-    app: 'Usual Intake Calculator', version: 1, savedAt: new Date().toISOString(),
-    options: state.options, settings: state.settings, additions: state.additions, methods: state.methods,
-    subgroups: state.subgroups, ear: state.ear, library: state.library, fgMode: state.fgMode,
+    app: 'Usual Intake Calculator', version: 2, savedAt: new Date().toISOString(), ...persisted(),
+    fgFull: { recipeMode: state.fg.recipeMode, ffqMap: state.fg.ffqMap, selected: state.fg.selected, nutrients: state.fg.nutrients, target: state.fg.target },
     mappings: state.files.map((f) => ({ fileName: f.fileName, sheet: f.sheet, role: f.role, mapping: f.mapping })),
   };
 }
@@ -108,9 +127,11 @@ export function applyProject(p) {
   if (p.settings) state.settings = { ...DEFAULT_SETTINGS, ...p.settings };
   if (p.additions) state.additions = p.additions;
   if (p.methods) state.methods = p.methods;
-  if (p.subgroups) state.subgroups = p.subgroups;
+  if (p.subgroups) state.subgroups = { ...defaultSubgroups(), ...p.subgroups };
   if (p.ear) state.ear = p.ear;
   if (p.library) state.library = p.library;
-  if (p.fgMode) state.fgMode = p.fgMode;
+  if (p.fg) state.fg = { ...state.fg, ...p.fg };
+  if (p.fgFull) state.fg = { ...state.fg, ...p.fgFull };
+  if (p.exportOpts) state.exportOpts = { ...state.exportOpts, ...p.exportOpts, plotKinds: { ...state.exportOpts.plotKinds, ...(p.exportOpts.plotKinds || {}) } };
   if (p.mappings) state.savedMappings = p.mappings;
 }

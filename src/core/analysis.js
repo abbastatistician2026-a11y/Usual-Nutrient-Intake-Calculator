@@ -10,7 +10,7 @@ import { nutrientLabel } from './nutrients.js';
 /** Breast-milk contribution as used in the original R script (amounts per day). */
 export function defaultAdditions() {
   return {
-    enabled: true,
+    enabled: false,
     label: 'Breast-milk contribution (R script assumption)',
     reference: 'Amounts per day from the original analysis script (breast-milk intake assumption for infants < 12 months).',
     rules: [
@@ -20,8 +20,9 @@ export function defaultAdditions() {
   };
 }
 
+/** No subgroups by default: the user chooses any variable, optional cut points, and/or sex. */
 export function defaultSubgroups() {
-  return { variable: 'ageMonths', cuts: [30], labels: ['<30 months', '30+ months'], bySex: false };
+  return { variable: '', cuts: [], labels: [], bySex: false };
 }
 
 /** Run all nutrients (async so the page can show progress). */
@@ -126,20 +127,32 @@ export function applyOutliers(rows, methods, nutrientKeys) {
   return reports;
 }
 
+const PRETTY = { ageMonths: 'Age (months)', ageDays: 'Age (days)', ageYears: 'Age (years)', weightKg: 'Weight (kg)', heightCm: 'Height (cm)', sex: 'Sex' };
+export function prettyVar(v) { return PRETTY[v] || v; }
+
+/**
+ * Subgroup label of a participant. Numeric variable + cut points → intervals
+ * ("Age (months) < 30", "30 ≤ Age (months) < 48", "Age (months) ≥ 48") unless labels are given;
+ * no cut points → the variable's own values (categorical). Optionally combined with sex.
+ */
 export function subgroupOf(row, sg) {
-  const v = Number(row[sg.variable]);
-  let age = '';
-  if (sg.cuts && sg.cuts.length) {
-    if (!Number.isFinite(v)) age = 'Unknown';
-    else {
-      let i = 0;
-      while (i < sg.cuts.length && v >= sg.cuts[i]) i++;
-      age = (sg.labels && sg.labels[i]) || (i === 0 ? `<${sg.cuts[0]}` : i === sg.cuts.length ? `${sg.cuts[i - 1]}+` : `${sg.cuts[i - 1]}–<${sg.cuts[i]}`);
-    }
-  }
+  if (!sg) return '';
   const parts = [];
   if (sg.bySex) parts.push(row.sex || 'Sex unknown');
-  if (age) parts.push(age);
+  if (sg.variable && sg.variable !== 'sex') {
+    const raw = row[sg.variable];
+    const name = prettyVar(sg.variable);
+    if (sg.cuts && sg.cuts.length) {
+      const v = Number(raw);
+      if (raw === null || raw === undefined || raw === '' || !Number.isFinite(v)) parts.push(`${name} unknown`);
+      else {
+        let i = 0;
+        while (i < sg.cuts.length && v >= sg.cuts[i]) i++;
+        const auto = i === 0 ? `${name} < ${sg.cuts[0]}` : i === sg.cuts.length ? `${name} ≥ ${sg.cuts[i - 1]}` : `${sg.cuts[i - 1]} ≤ ${name} < ${sg.cuts[i]}`;
+        parts.push((sg.labels && sg.labels[i]) || auto);
+      }
+    } else parts.push(raw === null || raw === undefined || raw === '' ? `${name} unknown` : `${name}: ${raw}`);
+  } else if (sg.variable === 'sex' && !sg.bySex) parts.push(row.sex || 'Sex unknown');
   return parts.join(' · ');
 }
 

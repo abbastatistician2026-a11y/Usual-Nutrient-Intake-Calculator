@@ -1,82 +1,106 @@
-// Step 3 — what was read: counts, calculated nutrients, data issues, nutrient selection.
+// Step 2 — what was read: counts, design checks, nutrient selection, data issues and previews.
 import { h, table, download, fmtNum, badge } from '../dom.js';
-import { state, render, go, nutrientInfo } from '../state.js';
+import { state, render, go, nutrientInfo, settingsChanged } from '../state.js';
 import { toCsv } from '../../io/table.js';
 import { mean } from '../../stats/describe.js';
+import { page, card, callout, stat, empty } from '../layout.js';
+
+export function designMessages() {
+  const ing = state.ingest;
+  if (!ing) return [];
+  const c = ing.counts;
+  const out = [];
+  if (state.settings.design === 'dr_ffq') {
+    if (c.both === 0) out.push(['error', 'The study design is "one 24-h recall + FFQ" but no participant has both a recall and an FFQ value. Check the FFQ file or the recall column, or choose "Repeated 24-h recalls" in step 1.']);
+    else if (c.both < 50) out.push(['warn', `Only ${c.both} participants have both a recall and an FFQ; at least 50 are recommended for a stable within-person variance.`]);
+  } else {
+    if (c.repeat === 0) out.push(['error', 'The study design is "repeated 24-h recalls" but no participant has more than one recall day. Check the recall (day) column, or choose "One 24-h recall + FFQ" in step 1.']);
+    else if (c.repeat < 50) out.push(['warn', `Only ${c.repeat} participants have 2 or more recalls; at least 50 are recommended.`]);
+  }
+  return out;
+}
+
+/** Share of zero values on 24-h recall days (the rule for zeros is applied to recall days only). */
+export function nutrientOverview() {
+  const ing = state.ingest;
+  const dr = ing.observations.filter((o) => o.instrument === 'DR');
+  const ffq = ing.observations.filter((o) => o.instrument === 'FFQ');
+  return ing.nutrientsPresent.map((k) => {
+    const d = dr.map((o) => o.values[k]).filter(Number.isFinite);
+    const f = ffq.map((o) => o.values[k]).filter(Number.isFinite);
+    return { k, info: nutrientInfo(k), dr: d.length ? mean(d) : null, ffq: f.length ? mean(f) : null, zero: d.length ? (100 * d.filter((v) => v === 0).length) / d.length : null, ffqZero: f.length ? (100 * f.filter((v) => v === 0).length) / f.length : null };
+  });
+}
+
+export function modelBadge(zero) {
+  const thr = state.settings.zeroThresholdPct;
+  if (zero === null) return badge('no recall data', 'bad');
+  if (zero === 0) return badge('one-part', 'ok');
+  if (zero <= thr) return badge('one-part · zeros imputed', 'info');
+  return state.settings.twoPart ? badge('two-part (beta-binomial × amount)', 'warn') : badge('zeros imputed (two-part off)', 'bad');
+}
 
 export function viewCheck() {
   const ing = state.ingest;
-  if (!ing) return h('div', { class: 'view' }, h('h1', null, 'Step 3 · Data check'), h('p', null, 'Process the data in step 2 first.'), h('button', { class: 'btn', onclick: () => go('columns') }, '← Columns'));
+  if (!ing) return page({ eyebrow: 'Step 2', title: 'Data check' }, empty('▦', 'Load and process your data first.', h('button', { class: 'btn primary', onclick: () => go('data') }, '← Load data')));
   const c = ing.counts;
-  const design = state.settings.design;
-  const designMsgs = [];
-  if (design === 'dr_ffq' && c.both === 0) designMsgs.push(['error', 'The study design is "one 24-h recall + FFQ" but no participant has both a recall and an FFQ value. Check the FFQ file or the recall column, or choose "Repeated 24-h recalls" in step 1.']);
-  else if (design === 'dr_ffq' && c.both < 50) designMsgs.push(['warn', `Only ${c.both} participants have both a recall and an FFQ; at least 50 are recommended for stable variance estimates.`]);
-  if (design === 'multi_dr' && c.repeat === 0) designMsgs.push(['error', 'The study design is "repeated 24-h recalls" but no participant has more than one recall day. Check the recall (day) column, or choose "One 24-h recall + FFQ" in step 1.']);
-  else if (design === 'multi_dr' && c.repeat < 50) designMsgs.push(['warn', `Only ${c.repeat} participants have 2 or more recalls; at least 50 are recommended.`]);
-
+  const msgs = designMessages();
+  const keys = ing.nutrientsPresent;
+  const rows = nutrientOverview();
+  const thr = state.settings.zeroThresholdPct;
+  const sel = state.selectedNutrients;
   const issueGroups = new Map();
   for (const is of ing.issues) {
     const k = `${is.severity}|${is.issue}`;
     if (!issueGroups.has(k)) issueGroups.set(k, []);
     issueGroups.get(k).push(is);
   }
-  const keys = ing.nutrientsPresent;
-  const nutRows = keys.map((k) => {
-    const dr = ing.observations.filter((o) => o.instrument === 'DR').map((o) => o.values[k]).filter(Number.isFinite);
-    const ff = ing.observations.filter((o) => o.instrument === 'FFQ').map((o) => o.values[k]).filter(Number.isFinite);
-    const all = [...dr, ...ff];
-    return { k, info: nutrientInfo(k), dr: mean(dr), ffq: ff.length ? mean(ff) : null, zero: all.length ? (100 * all.filter((v) => v === 0).length) / all.length : null, n: all.length };
-  });
-  const thr = state.settings.zeroThresholdPct;
-  const obsCols = ['pid', 'instrument', 'dayKey', 'day', ...keys];
-  return h('div', { class: 'view' },
-    h('h1', null, 'Step 3 · Data check'),
-    h('div', { class: 'stats-row' },
-      stat(c.participants, 'participants with a 24-h recall'), stat(c.drDays, '24-h recall days'),
-      stat(c.ffq, 'participants with an FFQ'), stat(c.both, 'with recall + FFQ'), stat(c.repeat, 'with 2+ recalls'), stat(c.anthro, 'with anthropometry')),
-    designMsgs.map(([k, m]) => h('div', { class: `callout ${k}` }, m)),
-    h('section', { class: 'card' },
-      h('h2', null, 'Nutrients to analyse'),
-      h('p', { class: 'muted' }, `Tick the nutrients to estimate. The zero column shows the share of zero values across all observations; above ${thr}% the two-part (beta-binomial × amount) model is used, between 0 and ${thr}% zeros are imputed with a small value.`),
-      h('div', { class: 'btn-row' },
-        h('button', { class: 'btn small ghost', onclick: () => { state.selectedNutrients = new Set(keys); render(); } }, 'Select all'),
-        h('button', { class: 'btn small ghost', onclick: () => { state.selectedNutrients = new Set(); render(); } }, 'Select none')),
-      table([
-        { label: 'Use', get: (r) => h('input', { type: 'checkbox', 'aria-label': `Analyse ${r.info.label}`, checked: state.selectedNutrients.has(r.k), onchange: (e) => { if (e.target.checked) state.selectedNutrients.add(r.k); else state.selectedNutrients.delete(r.k); } }) },
-        { label: 'Nutrient', get: (r) => r.info.label },
-        { label: 'Mean, 24-h recall', num: true, get: (r) => r.dr },
-        { label: 'Mean, FFQ', num: true, get: (r) => r.ffq },
-        { label: 'Zero values (%)', num: true, get: (r) => r.zero, d: 1 },
-        { label: 'Model that will be used', get: (r) => (r.zero === 0 ? badge('one-part', 'ok') : r.zero <= thr ? badge('one-part, zeros imputed', 'info') : state.settings.twoPart ? badge('two-part (beta-binomial)', 'warn') : badge('zeros imputed (two-part off)', 'error')) },
-      ], nutRows)),
-    h('section', { class: 'card' },
-      h('h2', null, 'Data issues ', ing.issues.length ? badge(String(ing.issues.length), ing.issues.some((i) => i.severity !== 'Info') ? 'warn' : 'info') : badge('none', 'ok')),
-      ing.issues.length ? [...issueGroups.entries()].map(([k, arr]) => {
-        const [sev, issue] = k.split('|');
-        return h('details', null, h('summary', null, badge(sev, sev === 'Error' ? 'error' : sev === 'Warning' ? 'warn' : 'info'), ` ${issue} — ${arr.length}`),
-          table([{ label: 'File', key: 'file' }, { label: 'Row', key: 'row' }, { label: 'Participant', key: 'pid' }, { label: 'Detail', key: 'detail' }], arr, { maxRows: 200 }));
-      }) : h('p', { class: 'muted' }, 'No problems found.'),
-      ing.issues.length ? h('button', { class: 'btn small', onclick: () => download(new Blob([toCsv(['severity', 'issue', 'file', 'row', 'pid', 'detail'], ing.issues)], { type: 'text/csv' }), 'data_issues.csv') }, 'Download issues (CSV)') : null),
-    ing.items.length ? h('section', { class: 'card' },
-      h('h2', null, 'Calculated nutrients per food item'),
-      h('p', { class: 'muted' }, 'For item-level files, each food or recipe was matched to the database and converted to grams; nutrients = value per 100 g × grams / 100 (FFQ: value per 1 g × grams per day).'),
-      table([
-        { label: 'Participant', key: 'pid' }, { label: 'Day', key: 'dayKey' }, { label: 'Item', get: (r) => r.name }, { label: 'Code', key: 'code' },
-        { label: 'Food group', key: 'group' }, { label: 'Grams', num: true, key: 'grams' }, { label: 'How grams were found', key: 'gramsHow' },
-        { label: nutrientInfo(keys[0] || '').label, num: true, get: (r) => (r.nutrients || {})[keys[0]] },
-      ], ing.items, { maxRows: 150 }),
-      h('button', { class: 'btn small', onclick: () => download(new Blob([toCsv(['file', 'row', 'pid', 'instrument', 'dayKey', 'code', 'name', 'recordedName', 'itemType', 'source', 'group', 'meal', 'qty', 'unit', 'grams', 'gramsHow', 'match', ...keys], ing.items.map((r) => ({ ...r, ...r.nutrients }))) ], { type: 'text/csv' }), 'item_level_nutrients.csv') }, 'Download all items (CSV)')) : null,
-    h('section', { class: 'card' },
-      h('h2', null, 'Daily totals per participant'),
-      table([{ label: 'Participant', key: 'pid' }, { label: 'Instrument', key: 'instrument' }, { label: 'Day', key: 'dayKey' },
-        ...keys.slice(0, 6).map((k) => ({ label: nutrientInfo(k).label, num: true, get: (r) => r.values[k] }))], ing.observations, { maxRows: 100 }),
-      h('button', { class: 'btn small', onclick: () => download(new Blob([toCsv(obsCols, ing.observations.map((o) => ({ ...o, ...o.values })))], { type: 'text/csv' }), 'daily_totals.csv') }, 'Download daily totals (CSV)')),
-    h('div', { class: 'btn-row end' },
-      h('button', { class: 'btn', onclick: () => go('columns') }, '← Columns'),
-      h('button', { class: 'btn primary', disabled: designMsgs.some((m) => m[0] === 'error'), onclick: () => go('settings') }, 'Next: model settings →')));
-}
-
-function stat(v, label) {
-  return h('div', { class: 'stat' }, h('b', null, fmtNum(v, 0)), h('span', null, label));
+  const toggle = (k, on) => { if (on) sel.add(k); else sel.delete(k); settingsChanged(); render(); };
+  const blocked = msgs.some((m) => m[0] === 'error') || !sel.size;
+  return page({
+    eyebrow: 'Step 2', title: 'Check what was read',
+    sub: 'Counts, design checks and the nutrients that will be analysed. Nothing is dropped silently: every problem found while reading is listed below.',
+    back: { label: 'Load data', go: 'data' },
+    next: { label: 'Assumptions & models', go: 'model', disabled: blocked },
+    hint: !sel.size ? 'Select at least one nutrient.' : `${sel.size} nutrient(s) selected`,
+  },
+  h('div', { class: 'stats' },
+    stat(fmtNum(c.participants, 0), 'participants with a 24-h recall'), stat(fmtNum(c.drDays, 0), '24-h recall days'),
+    stat(fmtNum(c.ffq, 0), 'with an FFQ'), stat(fmtNum(c.both, 0), 'with recall + FFQ'), stat(fmtNum(c.repeat, 0), 'with 2+ recalls'), stat(fmtNum(c.anthro, 0), 'with weight')),
+  msgs.map(([k, m]) => callout(k, m)),
+  card({
+    title: 'Nutrients to analyse',
+    lead: `Zero % is the share of 24-h recall days with no intake. Up to ${thr}%: zeros are replaced by a small value. Above ${thr}%: the two-part model (probability of consumption × amount) is used.`,
+    actions: [
+      h('button', { class: 'btn small ghost', onclick: () => { state.selectedNutrients = new Set(keys); settingsChanged(); render(); } }, 'Select all'),
+      h('button', { class: 'btn small ghost', onclick: () => { state.selectedNutrients = new Set(); settingsChanged(); render(); } }, 'Select none')],
+  },
+  table([
+    { label: '', get: (r) => h('input', { type: 'checkbox', 'aria-label': `Analyse ${r.info.label}`, checked: sel.has(r.k), onchange: (e) => toggle(r.k, e.target.checked) }) },
+    { label: 'Nutrient', get: (r) => h('b', null, r.info.label) },
+    { label: 'Mean per day, 24-h recall', num: true, get: (r) => r.dr },
+    { label: 'Mean per day, FFQ', num: true, get: (r) => r.ffq },
+    { label: 'Zero % (recall days)', num: true, get: (r) => r.zero, d: 1 },
+    { label: 'Model that will be used', get: (r) => modelBadge(r.zero) },
+  ], rows.map((r) => ({ ...r, _class: sel.has(r.k) ? '' : 'muted' })), { maxRows: 200 })),
+  card({ title: 'Notes from reading the data', actions: [ing.issues.length ? badge(String(ing.issues.length), ing.issues.some((i) => i.severity !== 'Info') ? 'warn' : 'info') : badge('none', 'ok')] },
+    ing.issues.length ? [...issueGroups.entries()].map(([k, arr]) => {
+      const [sev, issue] = k.split('|');
+      return h('details', null, h('summary', null, badge(sev, sev === 'Error' ? 'bad' : sev === 'Warning' ? 'warn' : 'info'), ` ${issue} `, h('span', { class: 'muted' }, `(${arr.length})`)),
+        table([{ label: 'File', key: 'file' }, { label: 'Row', key: 'row' }, { label: 'Participant', key: 'pid' }, { label: 'Detail', key: 'detail' }], arr, { maxRows: 200 }));
+    }) : h('p', { class: 'muted' }, 'No problems found.'),
+    ing.issues.length ? h('button', { class: 'btn small', onclick: () => download(new Blob([toCsv(['severity', 'issue', 'file', 'row', 'pid', 'detail'], ing.issues)], { type: 'text/csv' }), 'data_issues.csv') }, 'Download notes (CSV)') : null),
+  ing.items.length ? card({
+    title: 'Nutrients calculated for each food item',
+    lead: 'Each item was matched to the database by code (else by name or alias) and converted to grams; nutrients = value per 100 g × grams ÷ 100. FFQ items: grams per day × value per 1 g of the FFQ category.',
+  },
+  table([
+    { label: 'Participant', key: 'pid' }, { label: 'Instrument', key: 'instrument' }, { label: 'Day', key: 'dayKey' }, { label: 'Item', get: (r) => r.name },
+    { label: 'Food group', get: (r) => r.group || r.ffqGroup }, { label: 'Grams', num: true, key: 'grams' }, { label: 'How grams were found', key: 'gramsHow' },
+    ...keys.slice(0, 3).map((k) => ({ label: nutrientInfo(k).label, num: true, get: (r) => (r.nutrients || {})[k] })),
+  ], ing.items, { maxRows: 100 })) : null,
+  card({ title: 'Daily totals per participant', lead: 'These person-day totals are what the models use.' },
+    table([{ label: 'Participant', key: 'pid' }, { label: 'Instrument', key: 'instrument' }, { label: 'Day', key: 'dayKey' },
+      ...keys.slice(0, 6).map((k) => ({ label: nutrientInfo(k).label, num: true, get: (r) => r.values[k] }))], ing.observations, { maxRows: 60 }),
+    h('button', { class: 'btn small', onclick: () => download(new Blob([toCsv(['pid', 'instrument', 'dayKey', 'day', ...keys], ing.observations.map((o) => ({ ...o, ...o.values })))], { type: 'text/csv' }), 'daily_totals.csv') }, 'Download daily totals (CSV)')));
 }

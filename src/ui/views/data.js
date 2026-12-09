@@ -1,19 +1,44 @@
-// Step 1 — load data files and the recipe & nutrient database.
-import { h, select, toast, badge } from '../dom.js';
-import { state, render, go, catalogue, saveLocal } from '../state.js';
-import { readTableFile } from '../../io/table.js';
+// Step 1 — study design, recipe & nutrient database, data files. File types and columns are
+// detected automatically and the data are processed as soon as everything needed is known.
+import { h, select, toast, badge, fmtNum } from '../dom.js';
+import { state, render, go, catalogue, saveLocal, nutrientInfo, settingsChanged } from '../state.js';
+import { readTableFile, str } from '../../io/table.js';
 import { loadRecipeDbFile, normaliseDb, buildDbIndex } from '../../core/recipedb.js';
-import { detectLayout, suggestMapping } from '../../core/ingest.js';
+import { detectLayout, suggestMapping, processIntake, processAnthro, finaliseAges, makeIdCleaner } from '../../core/ingest.js';
 import { SAMPLE_DB } from '../../demo/sampleRecipeDb.js';
 import { makeDemo } from '../../demo/demo.js';
+import { page, card, callout } from '../layout.js';
 
 export const ROLES = [
-  ['dr_items', '24-h recall — food/recipe items (nutrients calculated)'],
-  ['ffq_items', 'FFQ — items (nutrients calculated)'],
+  ['dr_items', '24-h recall — food / recipe items'],
+  ['ffq_items', 'FFQ — food items'],
   ['wide', 'Nutrient table (one row per participant-day)'],
-  ['anthro', 'Anthropometry / participant information'],
+  ['anthro', 'Participant information / anthropometry'],
   ['ignore', 'Do not use'],
 ];
+const SHORT = { dr_items: 'DR', ffq_items: 'FFQ', wide: 'NUT', anthro: 'INFO', ignore: '—' };
+
+const FIELDS = {
+  common: [['idCol', 'Participant ID', true], ['sexCol', 'Sex / gender'], ['ageMonthsCol', 'Age in months'], ['ageDaysCol', 'Age in days']],
+  dr_items: [
+    ['dayCol', 'Recall (day) identifier', false, 'e.g. DR_ID. Different values for one participant are different recall days.'],
+    ['codeCol', 'Food / recipe code', false, 'Matched to Food_code or Recipe_ID in the database.'],
+    ['nameCol', 'Food / recipe name', false, 'Used when the code is blank or unknown (names and aliases).'],
+    ['otherNameCol', '"Other" item name', false, 'Name typed when the item was "Other".'],
+    ['gramsCol', 'Quantity in grams', false, 'Used first when filled.'],
+    ['qtyCol', 'Quantity (number of units)', false, 'Converted to grams with the unit and the database portions.'],
+    ['unitCol', 'Unit'], ['mealCol', 'Meal type'],
+  ],
+  ffq_items: [
+    ['qnoCol', 'Question number (Qno)'], ['nameCol', 'Food / FFQ group name'],
+    ['catCol', 'Food category', false, 'FFQ food group; matched to the database FFQ category nutrients (per 1 g).'],
+    ['gramsDayCol', 'Grams per day', false, 'Used first when filled.'], ['perDayCol', 'Frequency per day'],
+    ['freqCol', 'Frequency (text)', false, 'Converted with the FFQ frequencies table when frequency per day is blank.'],
+    ['qtyCol', 'Quantity'], ['unitCol', 'Unit'], ['gpuCol', 'Grams per unit'], ['notConsumedCol', 'Not consumed (1/yes)'], ['responseCol', 'Response (yes/no)'],
+  ],
+  anthro: [['weightCol', 'Weight (kg)'], ['heightCol', 'Length / height (cm)'], ['ageYearsCol', 'Age in years'], ['whzCol', 'WHZ']],
+  wide: [],
+};
 
 let fileSeq = 0;
 
@@ -21,16 +46,56 @@ export function addSheet({ fileName, sheet, columns, records }) {
   const role = detectLayout(columns, records, catalogue());
   const entry = { id: ++fileSeq, fileName, sheet, name: sheet && sheet !== fileName ? `${fileName} › ${sheet}` : fileName, columns, records, role, mapping: null };
   const saved = (state.savedMappings || []).find((m) => m.fileName === fileName && m.sheet === sheet);
-  if (saved) { entry.role = saved.role; entry.mapping = saved.mapping; }
-  else entry.mapping = suggestMapping(role, columns, records, catalogue());
+  if (saved) { entry.role = saved.role; entry.mapping = saved.mapping; } else entry.mapping = suggestMapping(role, columns, records, catalogue());
   state.files.push(entry);
+}
+
+function dataChanged() {
+  state.results = null; state.table = null; state.approved = false; state.resultsStale = false;
+  state.fg.results = null; state.fg.ffqMap = null; state.fg.selected = null;
+  autoProcess();
 }
 
 export function setRole(f, role) {
   f.role = role;
   f.mapping = role === 'ignore' ? null : suggestMapping(role, f.columns, f.records, catalogue());
-  state.ingest = null;
+  dataChanged();
   render();
+}
+
+/** What is still missing before a file can be used (empty = ready). */
+export function missingFor(f) {
+  const m = f.mapping || {};
+  const miss = [];
+  if (f.role === 'ignore') return miss;
+  if (!m.idCol) miss.push('participant ID column');
+  if (f.role === 'dr_items') {
+    if (!m.codeCol && !m.nameCol) miss.push('food code or name column');
+    if (!m.gramsCol && !m.qtyCol) miss.push('grams or quantity column');
+    if (!state.dbIndex) miss.push('the recipe & nutrient database');
+  }
+  if (f.role === 'ffq_items') {
+    if (!m.gramsDayCol && !m.perDayCol && !m.freqCol) miss.push('grams per day or frequency column');
+    if (!state.dbIndex) miss.push('the recipe & nutrient database');
+  }
+  if (f.role === 'wide' && !Object.keys(m.nutrientMap || {}).length) miss.push('at least one nutrient column');
+  return miss;
+}
+
+/** Detected columns shown as chips. */
+function detectionChips(f) {
+  const m = f.mapping || {};
+  const chip = (label, col) => h('span', { class: `chip static ${col ? '' : 'missing'}` }, h('span', { class: 'k' }, `${label}:`), col || 'not found');
+  const out = [chip('ID', m.idCol)];
+  if (f.role === 'dr_items') out.push(chip('Recall day', m.dayCol), chip('Food code', m.codeCol || m.nameCol), chip('Amount', m.gramsCol || (m.qtyCol && `${m.qtyCol} × ${m.unitCol || 'unit'}`)));
+  if (f.role === 'ffq_items') out.push(chip('Food group', m.catCol || m.qnoCol), chip('Amount/day', m.gramsDayCol || [m.perDayCol || m.freqCol, m.qtyCol].filter(Boolean).join(' × ')));
+  if (f.role === 'wide') {
+    out.push(chip('Recall / instrument', m.recallCol));
+    out.push(h('span', { class: 'chip static on' }, `${Object.keys(m.nutrientMap || {}).length} nutrient columns`));
+  }
+  if (f.role === 'anthro') out.push(chip('Weight', m.weightCol), chip('Height', m.heightCol));
+  if (f.role !== 'ignore') { if (m.sexCol) out.push(chip('Sex', m.sexCol)); if (m.ageMonthsCol || m.ageDaysCol) out.push(chip('Age', m.ageMonthsCol || m.ageDaysCol)); }
+  return out;
 }
 
 async function onFiles(list) {
@@ -45,13 +110,10 @@ async function onFiles(list) {
         addSheet({ fileName: file.name, sheet: sheets.length > 1 ? s.name : file.name, columns: s.columns, records: s.records });
         n++;
       }
-    } catch (e) {
-      toast(`${file.name}: ${e.message}`, 'error', 8000);
-    }
+    } catch (e) { toast(`${file.name}: ${e.message}`, 'error', 8000); }
   }
   state.busy = null;
-  state.ingest = null;
-  if (n) toast(`${n} table(s) loaded. Check the detected type of each one.`, 'ok');
+  if (n) { toast(`${n} table(s) read. Types and columns were detected automatically.`, 'ok'); dataChanged(); }
   render();
 }
 
@@ -59,20 +121,18 @@ async function onDb(file) {
   try {
     state.db = await loadRecipeDbFile(file);
     state.dbIndex = buildDbIndex(state.db);
-    state.ingest = null;
-    refreshMappings();
+    for (const f of state.files) if (f.role === 'wide') f.mapping = suggestMapping('wide', f.columns, f.records, catalogue());
     toast(`Database loaded: ${state.db.foods.length} foods, ${state.db.recipes.length} recipes.`, 'ok');
-  } catch (e) {
-    toast(e.message, 'error', 9000);
-  }
+    dataChanged();
+  } catch (e) { toast(e.message, 'error', 9000); }
   render();
 }
 
-function refreshMappings() {
-  // nutrient catalogue may have changed: re-detect nutrient columns of wide tables
-  for (const f of state.files) {
-    if (f.role === 'wide') f.mapping = suggestMapping('wide', f.columns, f.records, catalogue());
-  }
+function useSampleDb() {
+  state.db = normaliseDb(SAMPLE_DB, 'Sample recipe database (synthetic)');
+  state.dbIndex = buildDbIndex(state.db);
+  dataChanged();
+  render();
 }
 
 export function loadDemo() {
@@ -82,76 +142,210 @@ export function loadDemo() {
   const demo = makeDemo({});
   for (const t of [demo.dr, demo.ffq, demo.anthro]) addSheet({ fileName: `${t.name}.xlsx`, sheet: `${t.name}.xlsx`, columns: t.columns, records: t.records });
   state.settings.design = 'dr_ffq';
+  dataChanged();
+  toast('Demo data loaded: 160 simulated children with one 24-h recall, an FFQ and anthropometry.', 'ok', 6000);
+  go('data');
+}
+
+/** Process the files into person-day observations whenever everything needed is available. */
+export function autoProcess() {
   state.ingest = null;
-  state.results = null;
-  toast('Demo data loaded (simulated children 24–35 months: one 24-h recall + FFQ, with anthropometry).', 'ok', 6000);
-  render();
+  state.ingestError = null;
+  const files = state.files.filter((f) => f.role !== 'ignore');
+  if (!files.some((f) => ['dr_items', 'wide'].includes(f.role))) return;
+  if (files.some((f) => missingFor(f).length)) return;
+  try {
+    const raw = new Map();
+    const cleaner = makeIdCleaner(state.options);
+    const idClean = (v) => {
+      const c = cleaner(v);
+      const r = str(v).toUpperCase().replace(/\s+/g, '');
+      if (c) { if (!raw.has(c)) raw.set(c, new Set()); raw.get(c).add(r); }
+      return c;
+    };
+    const intake = files.filter((f) => ['dr_items', 'ffq_items', 'wide'].includes(f.role)).map((f) => ({ ...f, mapping: { ...f.mapping, layout: f.role } }));
+    const ing = processIntake(intake, { catalogue: catalogue(), dbIndex: state.dbIndex, idClean });
+    const anthroReports = [];
+    for (const f of files.filter((x) => x.role === 'anthro')) {
+      const used = new Set(Object.values(f.mapping).filter((v) => typeof v === 'string'));
+      const rep = processAnthro({ ...f, mapping: { ...f.mapping, extraCols: f.columns.filter((c) => !used.has(c)) } }, idClean, ing.people);
+      anthroReports.push({ file: f.name, ...rep });
+      if (rep.unmatched.length) ing.issues.push({ file: f.name, severity: 'Info', issue: 'Participant-information IDs without dietary data', detail: `${rep.unmatched.length}: ${rep.unmatched.slice(0, 15).join(', ')}${rep.unmatched.length > 15 ? ' …' : ''}` });
+    }
+    finaliseAges(ing.people);
+    const collisions = [...raw.entries()].filter(([, s]) => s.size > 1);
+    if (collisions.length) {
+      ing.issues.unshift({ file: 'All files', severity: 'Warning', issue: 'Different raw IDs became the same after cleaning', detail: collisions.slice(0, 10).map(([c, s]) => `${[...s].join(' / ')} → ${c}`).join('; ') + (state.options.idReplaceO ? ' — consider switching off "Treat the letter O as 0".' : '') });
+    }
+    ing.nutrientsPresent = catalogue().map((n) => n.key).filter((k) => ing.observations.some((o) => Number.isFinite(o.values[k])));
+    ing.anthroReports = anthroReports;
+    const dr = ing.observations.filter((o) => o.instrument === 'DR');
+    const drPids = new Set(dr.map((o) => o.pid));
+    const ffqPids = new Set(ing.observations.filter((o) => o.instrument === 'FFQ').map((o) => o.pid));
+    const perPid = new Map();
+    for (const o of dr) perPid.set(o.pid, (perPid.get(o.pid) || 0) + 1);
+    ing.counts = {
+      participants: drPids.size, drDays: dr.length, ffq: ffqPids.size,
+      both: [...drPids].filter((p) => ffqPids.has(p)).length, repeat: [...perPid.values()].filter((v) => v >= 2).length,
+      anthro: [...ing.people.values()].filter((p) => p.weightKg != null).length,
+    };
+    // suggest the design from the data when it is clearly the other one
+    if (state.settings.design === 'dr_ffq' && ing.counts.both === 0 && ing.counts.repeat > 0) { state.settings.design = 'multi_dr'; toast('No FFQ found but repeated recalls are present: the design was set to "Repeated 24-h recalls".', 'info', 7000); }
+    state.ingest = ing;
+    const prev = state.selectedNutrients;
+    state.selectedNutrients = new Set(ing.nutrientsPresent.filter((k) => !prev || prev.has(k) || !prev.size));
+    if (!state.selectedNutrients.size) state.selectedNutrients = new Set(ing.nutrientsPresent);
+  } catch (e) {
+    state.ingestError = e.message;
+    console.error(e);
+  }
 }
 
 export function viewData() {
   const s = state.settings;
-  const fileInput = h('input', { type: 'file', multiple: true, accept: '.xlsx,.xlsm,.csv,.tsv,.txt', hidden: true, onchange: (e) => onFiles([...e.target.files]) });
+  const ing = state.ingest;
+  const filesUsed = state.files.filter((f) => f.role !== 'ignore');
+  const needsDb = state.files.some((f) => ['dr_items', 'ffq_items'].includes(f.role));
+  const designTile = (value, icon, title, text) => h('button', {
+    class: `tile ${s.design === value ? 'on' : ''}`, 'aria-pressed': s.design === value,
+    onclick: () => { if (s.design !== value) { s.design = value; settingsChanged(); autoProcess(); render(); } },
+  }, h('span', { class: 'ico', 'aria-hidden': 'true' }, icon), h('div', null, h('b', null, title), h('span', null, text)), s.design === value ? h('span', { class: 'tick' }, '✓') : null);
+
+  const fileInput = h('input', { type: 'file', multiple: true, accept: '.xlsx,.csv,.tsv,.txt', hidden: true, onchange: (e) => onFiles([...e.target.files]) });
   const dbInput = h('input', { type: 'file', accept: '.html,.htm,.json,.xlsx', hidden: true, onchange: (e) => e.target.files[0] && onDb(e.target.files[0]) });
   const drop = h('div', {
-    class: 'dropzone', tabindex: 0, role: 'button',
-    onclick: () => fileInput.click(),
-    onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } },
+    class: 'dropzone', tabindex: 0, role: 'button', 'aria-label': 'Choose data files',
+    onclick: () => fileInput.click(), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } },
     ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('over'); },
     ondragleave: (e) => e.currentTarget.classList.remove('over'),
     ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('over'); onFiles([...e.dataTransfer.files]); },
-  }, h('strong', null, 'Drop Excel or CSV files here'), h('span', null, ' or click to choose. Every sheet of a workbook is read.'));
+  }, h('div', { class: 'big-ico' }, '⬆'), h('p', null, h('b', null, 'Drop Excel or CSV files here'), ' or click to choose'), h('p', { class: 'small muted' }, 'Every sheet of a workbook is read. 24-h recall items, FFQ items, nutrient tables and participant information are recognised automatically.'), fileInput);
 
   const db = state.db;
-  const groups = db ? [...new Set(db.foods.filter((f) => /ifct/i.test(f.Source || '')).map((f) => f.Food_category))].filter(Boolean) : [];
-  return h('div', { class: 'view' },
-    h('h1', null, 'Step 1 · Load your data'),
-    h('p', { class: 'lead' }, 'Everything runs inside this page on your computer. No data is uploaded or sent anywhere, and no internet connection is needed.'),
-    h('section', { class: 'card' },
-      h('h2', null, 'Study design'),
-      h('div', { class: 'choice-row' },
-        choice('dr_ffq', 'One 24-h recall + FFQ', 'Each participant has one 24-h dietary recall (DR) and a food frequency questionnaire converted to a daily intake. The FFQ values are used only to estimate the within-person variance; usual intake is predicted from the DR value.'),
-        choice('multi_dr', 'Repeated 24-h recalls', 'Two or more 24-h recalls for at least some participants (NCI / NRC–ISU approach). All recall days are used for the model and for each participant\'s prediction.'))),
-    h('section', { class: 'card' },
-      h('h2', null, 'Recipe & nutrient database ', db ? badge('loaded', 'ok') : badge('optional', '')),
-      h('p', { class: 'muted' }, 'Needed when your recall or FFQ data list foods and recipes (food code + grams or quantity + unit) instead of nutrient values. Load the Recipe DB .html file (with data saved inside), its .json backup, or its Excel export.'),
-      db ? h('div', { class: 'stats-row' },
-        stat(db.foods.length, 'foods'), stat(db.foods.filter((f) => /ifct/i.test(f.Source || '')).length, 'IFCT foods'), stat(groups.length, 'IFCT food groups'),
-        stat(db.recipes.length, 'recipes'), stat(db.nutrients.length, 'nutrients'), stat(db.ffqCat.length, 'FFQ categories with nutrients')) : null,
-      db ? h('p', { class: 'small muted' }, `Source: ${db.sourceName || db.meta?.title || ''}`) : null,
-      h('div', { class: 'btn-row' },
-        h('button', { class: 'btn', onclick: () => dbInput.click() }, db ? 'Load a different database…' : 'Load database file…'),
-        h('button', { class: 'btn ghost', onclick: () => { state.db = normaliseDb(SAMPLE_DB, 'Sample recipe database (synthetic)'); state.dbIndex = buildDbIndex(state.db); refreshMappings(); render(); } }, 'Use the sample database'),
-        dbInput)),
-    h('section', { class: 'card' },
-      h('h2', null, 'Dietary data and anthropometry'),
-      h('p', { class: 'muted' }, 'Add your 24-h recall file(s), FFQ file(s) and (optionally) an anthropometry file. Supported layouts: a nutrient table (one row per participant-day, e.g. with a "Recall" column where 1 = DR and 2 = FFQ), item-level 24-h recalls (Participant_ID, DR_ID, Food code, Quantity (grams) or Qty + Unit, …) and item-level FFQs (Participant_ID, Qno, Food Category, Grams_per_day or frequency × quantity × unit, …).'),
-      drop, fileInput,
-      state.files.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'data' },
-        h('thead', null, h('tr', null, h('th', null, 'Table'), h('th', { class: 'num' }, 'Rows'), h('th', { class: 'num' }, 'Columns'), h('th', null, 'Use as'), h('th', null, ''))),
-        h('tbody', null, state.files.map((f) => h('tr', null,
-          h('td', null, f.name),
-          h('td', { class: 'num' }, f.records.length),
-          h('td', { class: 'num', title: f.columns.join(', ') }, f.columns.length),
-          h('td', null, select(ROLES, f.role, (v) => setRole(f, v), { 'aria-label': `Type of ${f.name}` })),
-          h('td', null, h('button', { class: 'btn small ghost', onclick: () => { state.files = state.files.filter((x) => x !== f); state.ingest = null; render(); } }, 'Remove'))))))) : null,
-      h('div', { class: 'btn-row' },
-        h('button', { class: 'btn ghost', onclick: loadDemo }, 'Load demo data'))),
-    h('section', { class: 'card' },
-      h('h2', null, 'Participant ID matching'),
-      h('p', { class: 'muted' }, 'IDs are compared after trimming and converting to upper case, so they match across files.'),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.options.idReplaceO, onchange: (e) => { state.options.idReplaceO = e.target.checked; state.ingest = null; saveLocal(); } }),
-        ' Treat the letter O as the digit 0 in IDs (as in the original R script; the check step warns if this makes two different IDs identical)'),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.options.idStripSpaces, onchange: (e) => { state.options.idStripSpaces = e.target.checked; state.ingest = null; saveLocal(); } }), ' Remove spaces inside IDs')),
-    h('div', { class: 'btn-row end' },
-      h('button', { class: 'btn primary', disabled: !state.files.some((f) => ['dr_items', 'wide'].includes(f.role)), onclick: () => go('columns') }, 'Next: check columns →')));
+  const dbStats = db ? [
+    [db.foods.length, 'foods'], [db.foods.filter((f) => /ifct/i.test(f.Source || '')).length, 'IFCT foods'],
+    [db.recipes.length, 'recipes'], [db.nutrients.length, 'nutrients'], [(db.ffqCat || []).length, 'FFQ categories'],
+  ] : [];
 
-  function choice(value, title, text) {
-    return h('label', { class: `choice ${s.design === value ? 'on' : ''}` },
-      h('input', { type: 'radio', name: 'design', checked: s.design === value, onchange: () => { s.design = value; state.ingest = null; state.results = null; saveLocal(); render(); } }),
-      h('strong', null, title), h('span', null, text));
-  }
+  return page({
+    eyebrow: 'Step 1', title: 'Load your data',
+    sub: 'Choose the study design, add the recipe database if your files list foods, and drop your files. Types and columns are recognised automatically — open a file to check or change them.',
+    actions: !state.files.length ? h('button', { class: 'btn accent', onclick: loadDemo }, '✦ Try with demo data') : null,
+    next: { label: 'Data check', go: 'check', disabled: !ing },
+    hint: ing ? 'Data processed.' : filesUsed.length ? 'Complete the items marked in red.' : '',
+  },
+  card({ title: 'Study design', num: 1, lead: 'How was intake measured? This decides how the within-person variance is estimated.' },
+    h('div', { class: 'tiles' },
+      designTile('dr_ffq', '◐', 'One 24-h recall + FFQ', 'Each participant has one 24-h recall and an FFQ converted to a daily intake. The FFQ is used only to estimate the within-person variance; usual intake is predicted from the 24-h recall.'),
+      designTile('multi_dr', '◑', 'Repeated 24-h recalls', 'Two or more recalls for at least part of the sample (NCI / NRC–ISU approach). All recall days are used for the model and the prediction.'))),
+  card({
+    title: 'Recipe & nutrient database', num: 2,
+    lead: 'Needed when your files list foods and recipes (code + grams, or quantity + unit). Not needed for a table that already has nutrient values.',
+    actions: [db ? badge('loaded', 'ok') : needsDb ? badge('needed', 'bad') : badge('optional', '')],
+  },
+  db ? h('div', null, h('div', { class: 'chips' }, dbStats.map(([v, l]) => h('span', { class: 'chip static on' }, h('b', null, fmtNum(v, 0)), ` ${l}`))), h('p', { class: 'small muted' }, `Source: ${db.meta && db.meta.source ? db.meta.source : db.sourceName || 'loaded file'}`)) : null,
+  h('div', { class: 'btn-row' },
+    h('button', { class: `btn ${db ? '' : 'primary'}`, onclick: () => dbInput.click() }, db ? 'Load a different database…' : 'Load database file (.html / .json / .xlsx)…'),
+    h('button', { class: 'btn ghost', onclick: useSampleDb }, 'Use the sample database'), dbInput)),
+  card({ title: 'Data files', num: 3, lead: 'Add the 24-h recall file(s), the FFQ file and, optionally, a participant information / anthropometry file.' },
+    drop,
+    state.files.map(fileRow),
+    state.files.length ? h('details', null, h('summary', null, 'Participant ID matching options'),
+      h('div', { class: 'details-body' },
+        h('p', { class: 'small muted' }, 'IDs are compared after trimming and converting to upper case, so the same participant is matched across files.'),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.options.idReplaceO, onchange: (e) => { state.options.idReplaceO = e.target.checked; saveLocal(); dataChanged(); render(); } }), 'Treat the letter O as the digit 0 (as in the original R script; a warning appears if two IDs become identical)'),
+        h('br'),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.options.idStripSpaces, onchange: (e) => { state.options.idStripSpaces = e.target.checked; saveLocal(); dataChanged(); render(); } }), 'Remove spaces inside IDs'))) : null),
+  state.ingestError ? callout('error', `The data could not be processed: ${state.ingestError}`) : null,
+  ing ? readyBar(ing) : null);
 }
 
-function stat(v, label) {
-  return h('div', { class: 'stat' }, h('b', null, String(v)), h('span', null, label));
+function readyBar(ing) {
+  const c = ing.counts;
+  const fact = (v, l) => h('div', null, h('b', null, fmtNum(v, 0)), h('span', null, l));
+  return h('div', { class: 'ready-bar', role: 'status' },
+    h('div', { style: { fontSize: '24px' } }, '✓'),
+    h('div', { class: 'facts' }, fact(c.participants, 'participants'), fact(c.drDays, '24-h recall days'), fact(c.ffq, 'with FFQ'), fact(c.repeat, 'with 2+ recalls'), fact(ing.nutrientsPresent.length, 'nutrients'), fact(ing.issues.length, 'notes to review')),
+    h('button', { class: 'btn', onclick: () => go('check') }, 'Continue →'));
+}
+
+function fileRow(f) {
+  const miss = missingFor(f);
+  const open = state.openFile === f.id;
+  return h('div', { class: 'file-row' },
+    h('div', { class: 'file-main' },
+      h('div', { class: `file-ico ${f.role}` }, SHORT[f.role]),
+      h('div', { class: 'file-name' }, h('b', { title: f.name }, f.name), h('span', { class: 'small muted' }, `${fmtNum(f.records.length, 0)} rows · ${f.columns.length} columns`)),
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Detected as'), select(ROLES, f.role, (v) => setRole(f, v))),
+      h('div', { class: 'row-inline', style: { margin: 0 } },
+        f.role === 'ignore' ? badge('not used', '') : miss.length ? badge('needs attention', 'bad') : badge('ready', 'ok'),
+        h('button', { class: 'btn small', 'aria-expanded': open, onclick: () => { state.openFile = open ? null : f.id; render(); } }, open ? 'Close' : 'Review columns'),
+        h('button', { class: 'btn small ghost', 'aria-label': `Remove ${f.name}`, onclick: () => { state.files = state.files.filter((x) => x !== f); dataChanged(); render(); } }, 'Remove'))),
+    f.role !== 'ignore' ? h('div', { class: 'file-detect' }, h('div', { class: 'chips' }, detectionChips(f)),
+      miss.length ? h('p', { class: 'small err' }, `Missing: ${miss.join(', ')}.`) : null) : null,
+    open && f.role !== 'ignore' ? h('div', { class: 'file-detail' }, mappingEditor(f)) : null);
+}
+
+function colSel(f, key, label, required = false, help = null) {
+  const v = f.mapping[key] || '';
+  return h('label', { class: 'field' },
+    h('span', { class: 'field-label' }, label, required ? h('span', { class: 'req' }, ' *') : null),
+    select([['', '— none —'], ...f.columns.map((c) => [c, c])], v, (nv) => { f.mapping[key] = nv || null; dataChanged(); render(); }, { class: required && !v ? 'missing' : '' }),
+    help ? h('span', { class: 'help' }, help) : null);
+}
+
+function mappingEditor(f) {
+  const fields = [...FIELDS.common, ...(FIELDS[f.role] || [])];
+  return h('div', null,
+    h('div', { class: 'grid-fields' }, fields.map(([k, label, req, help]) => colSel(f, k, label, req, help))),
+    f.role === 'wide' ? wideSection(f) : null,
+    f.role === 'anthro' ? h('p', { class: 'small muted' }, 'All other columns are kept too, so they can be used as covariates, subgroups or in outlier rules.') : null,
+    h('details', null, h('summary', null, 'Preview first rows'), previewTable(f)));
+}
+
+function wideSection(f) {
+  const m = f.mapping;
+  const recallVals = m.recallCol ? [...new Set(f.records.map((r) => str(r[m.recallCol])).filter(Boolean))].sort().slice(0, 30) : [];
+  const cat = catalogue();
+  const usedCols = new Set(Object.values(m.nutrientMap || {}));
+  const numericFree = f.columns.filter((c) => !usedCols.has(c) && ![m.idCol, m.sexCol, m.ageMonthsCol, m.ageDaysCol, m.recallCol].includes(c));
+  return h('div', null,
+    h('h3', null, 'Recall / instrument'),
+    h('div', { class: 'grid-fields' },
+      colSel(f, 'recallCol', 'Recall / instrument column', false, 'e.g. "Recall": 1 = 24-h recall, 2 = FFQ (R script convention), or 1, 2, 3 … for repeated recalls.'),
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Rows in this table are'),
+        select([['mixed', 'Decided by the recall column'], ['DR', 'All 24-h recalls'], ['FFQ', 'All FFQ (converted to a day)']], m.instrument || 'mixed', (v) => { m.instrument = v; dataChanged(); render(); }))),
+    m.recallCol && m.instrument !== 'DR' && m.instrument !== 'FFQ'
+      ? h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Values of the recall column that mean FFQ'),
+        h('div', { class: 'chips' }, recallVals.map((v) => h('label', { class: `chip ${(m.ffqValues || []).includes(v) ? 'on' : ''}` },
+          h('input', { type: 'checkbox', checked: (m.ffqValues || []).includes(v), onchange: (e) => { m.ffqValues = e.target.checked ? [...(m.ffqValues || []), v] : (m.ffqValues || []).filter((x) => x !== v); dataChanged(); render(); } }), v))),
+        h('span', { class: 'help' }, 'All other values are treated as 24-h recall days.'))
+      : null,
+    h('h3', null, 'Nutrient columns'),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'data' },
+      h('thead', null, h('tr', null, h('th', null, 'Nutrient'), h('th', null, 'Column in your file'), h('th', null, 'Matched by'))),
+      h('tbody', null, [...cat.map((n) => n.key), ...Object.keys(m.nutrientMap || {}).filter((k) => !cat.some((c) => c.key === k))].map((k) => h('tr', null,
+        h('td', null, nutrientInfo(k).label),
+        h('td', null, select([['', '— not in this file —'], ...f.columns.map((c) => [c, c])], (m.nutrientMap || {})[k] || '', (v) => {
+          m.nutrientMap = { ...(m.nutrientMap || {}) };
+          if (v) m.nutrientMap[k] = v; else delete m.nutrientMap[k];
+          m.nutrientHow = { ...(m.nutrientHow || {}), [k]: 'chosen by you' };
+          dataChanged(); render();
+        })),
+        h('td', { class: 'muted small' }, (m.nutrientMap || {})[k] ? (m.nutrientHow || {})[k] || '' : '')))))),
+    numericFree.length ? h('div', { class: 'row-inline' },
+      h('span', { class: 'muted' }, 'Add another column as a nutrient: '),
+      select([['', 'choose a column…'], ...numericFree.map((c) => [c, c])], '', (v) => {
+        if (!v) return;
+        m.nutrientMap = { ...(m.nutrientMap || {}), [v]: v };
+        m.nutrientHow = { ...(m.nutrientHow || {}), [v]: 'added by you' };
+        dataChanged(); render();
+      })) : null);
+}
+
+function previewTable(f) {
+  const cols = f.columns.slice(0, 14);
+  return h('div', { class: 'table-wrap' }, h('table', { class: 'data' },
+    h('thead', null, h('tr', null, cols.map((c) => h('th', null, c)))),
+    h('tbody', null, f.records.slice(0, 6).map((r) => h('tr', null, cols.map((c) => h('td', null, r[c] === null || r[c] === undefined ? '' : String(r[c]))))))));
 }

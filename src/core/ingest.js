@@ -128,6 +128,7 @@ export function processIntake(files, { catalogue, dbIndex, idClean }) {
   const obsMap = new Map(); // key pid|instrument|dayKey → obs
   const people = new Map();
   const items = [];
+  const rawRows = []; // wide-layout rows as imported (for the export)
   const issues = [];
   const nutrientsSeen = new Set();
   const note = (person, field, value) => {
@@ -168,6 +169,7 @@ export function processIntake(files, { catalogue, dbIndex, idClean }) {
         }
         if (instrument === 'FFQ') dayKey = 'FFQ';
         const o = getObs(pid, instrument, dayKey, file.name);
+        rawRows.push({ file: file.name, pid, instrument, dayKey, raw: r });
         for (const k of keys) {
           const v = num(r[nmap[k]]);
           if (v === null) continue;
@@ -207,7 +209,7 @@ export function processIntake(files, { catalogue, dbIndex, idClean }) {
           group: groupOf(item), ifctCategory: item ? item.category : '',
           meal: m.mealCol ? str(r[m.mealCol]) : '',
           qty: m.qtyCol ? r[m.qtyCol] : null, unit, grams, gramsHow, match: how,
-          nutrients: {}, item,
+          nutrients: {}, item, raw: r,
         };
         if (!item) {
           issues.push({ file: file.name, row: i + 2, pid, severity: 'Warning', issue: 'Food/recipe not found in database', detail: `${label || '(blank)'} — ${how}. Counted as 0.` });
@@ -238,7 +240,8 @@ export function processIntake(files, { catalogue, dbIndex, idClean }) {
         const row = {
           file: file.name, row: i + 2, pid, dayKey: 'FFQ', instrument: 'FFQ',
           code: m.qnoCol ? str(r[m.qnoCol]) : '', name: m.nameCol ? str(r[m.nameCol]) : '',
-          group: cat ? cat.category : GROUP_UNMATCHED, grams: res.grams, gramsHow: res.how, nutrients: {},
+          group: cat ? cat.category : GROUP_UNMATCHED, grams: res.grams, gramsHow: res.how, nutrients: {}, raw: r,
+          ffqGroup: (m.catCol && str(r[m.catCol])) || ffqGroupName(r, m, dbIndex) || (cat ? cat.category : '') || GROUP_UNMATCHED,
         };
         if (res.grams === null) {
           issues.push({ file: file.name, row: i + 2, pid, severity: 'Warning', issue: 'FFQ grams per day unknown', detail: `${row.name}: ${res.how}. Counted as 0.` });
@@ -269,7 +272,7 @@ export function processIntake(files, { catalogue, dbIndex, idClean }) {
     arr.forEach((o, i) => { o.day = i + 1; });
   }
   for (const o of observations) o.files = [...o.files].join(', ');
-  return { observations, people, items, issues, nutrients: [...nutrientsSeen] };
+  return { observations, people, items, rawRows, issues, nutrients: [...nutrientsSeen] };
 }
 
 function ffqRowGrams(r, m, idx) {

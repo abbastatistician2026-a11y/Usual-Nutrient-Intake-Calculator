@@ -13,40 +13,31 @@ An offline, single-file application for estimating **usual (long-term) nutrient 
 
 ## What the app does, step by step
 
-1. **Load data.** It reads Excel (.xlsx) or CSV files, and the layout of each table is detected automatically.
-   - **Nutrient table** (as in the original R script): `Participant ID`, `Recall` (1 = DR, 2 = FFQ) and one column per nutrient. Nutrient columns are found by name, alias or pattern; you can check and change each match.
-   - **Item-level 24-h recall**: `Participant_ID, Sex, Age_Months, DR_ID, Recipe_name, Food code, Quantity (grams), Qty, Unit, …`. Nutrients are calculated from the **Recipe DB** file (`.html` with saved data, `.json` backup, or the Excel export).
-     - Foods: per-100 g values × grams.
-     - Recipes: from their ingredients, scaled by yield.
-     - Quantity + unit: converted to grams through the unit/portion tables.
-   - **Item-level FFQ**: `Participant_ID, Qno, Food_Name, Food Category, Frequency_per_day, Quantity, Unit, gram_per_unit, Grams_per_day, …`. Nutrients are calculated from the DB's FFQ category values (per gram) and portions.
-   - **Anthropometry** (optional): weight, height, age and sex. These are used for Goldberg and as covariates.
-2. **Columns.** Confirm the participant ID, recall/day, food code, grams, unit and nutrient columns.
-3. **Data check.** The app shows counts, and issues such as unmatched foods, unknown units, ID collisions and missing anthropometry. It also shows zero intakes per nutrient and the model that will be used.
-4. **Model settings.** Per nutrient:
-   - **Zeros ≤ 3 %:** zeros are replaced by a tiny value (default mean/1,000,000, as you described). Both the threshold and the rule are configurable.
-   - **Zeros > 3 %:** a two-part model is used.
-     - Part 1: probability of consumption from a beta-binomial model of consumption days (Joseph et al., 2025), compared with a binomial model by AIC.
-     - Part 2: amount on consumption days.
-   - **Distribution:** gamma GLMM (log link, exact ML by adaptive Gauss–Hermite quadrature) or log-normal LMM (REML). The app picks the one with the lower AIC on the original scale, or you choose.
-     - Normality (Shapiro–Wilk, skewness, Q–Q plots) is reported for reference.
-   - **Prediction:** NRC/ISU shrinkage `S = √(σ²b / (σ²b + σ²w/n))` (default) or BLUP, then back-transformation.
-   - A **"Replicate the R script"** preset reproduces the attached script's choices exactly.
-5. **Results.** For every nutrient, the app explains in plain words how the calculation was done. It also shows:
-   - assumption checks with verdicts (normality of person effects, constant within-person variance, enough repeats, FFQ/DR agreement, independence of probability and amount in two-part models, beta-binomial goodness of fit);
-   - distribution plots and model details;
-   - a table of individual usual intakes.
-6. **Adjustments & outliers.**
-   - Fixed additions, e.g. the breast-milk contribution from the R script, with conditions written in a small formula language.
-   - Outlier/plausibility flagging. **Goldberg** (as in the R script) is preset. You can add IQR, ±k SD, MAD, percentiles, fixed ranges, or **your own formula**; each method has a reference field and can be saved to "my rules".
-   - Subgroups (default < 30 / 30+ months) and EAR cut-point prevalence.
-7. **Food groups.** Nutrient intake by **IFCT food group**. Anything that is not an IFCT food is classified as **Purchased foods** or **Recipes**. Recipes can be kept whole or disaggregated into their ingredients' groups.
-8. **Export.**
-   - An Excel workbook: README, settings, model results, calculation steps, assumption checks, overall/subgroup/non-outlier sheets, details, distribution summaries, food groups, item-level nutrients, data issues and references.
-   - A printable methods & results report.
-   - CSV, and a project file to save or reload your settings.
+1. **Load data.** Choose the design, load the Recipe & Nutrient database (needed when files list foods) and drop your Excel/CSV files. The type of every table and its columns (ID, sex, age, recall day, food code, grams, quantity + unit, nutrients …) are **detected automatically** and the data are processed straight away; open "Review columns" on a file only to check or change a match.
+   - **Nutrient table** (as in the original R script): `Participant ID`, `Recall` (1 = DR, 2 = FFQ) and one column per nutrient.
+   - **Item-level 24-h recall** and **item-level FFQ**: nutrients are calculated from the database (foods per 100 g × grams; recipes from ingredients; quantity + unit via portions; FFQ categories per gram).
+   - **Participant information / anthropometry** (optional): weight, height, age, sex and any other columns.
+2. **Data check.** Counts, design checks, the share of zeros **on 24-h recall days** per nutrient and the model that will be used, and every problem found while reading.
+3. **Assumptions & models.** For every nutrient a gamma GLMM, a log-normal LMM and (for reference) a normal LMM are fitted and compared with **error metrics**: AIC, ΔAIC, Akaike weight, BIC, Kolmogorov–Smirnov D and p, Anderson–Darling A², Cramér–von Mises W², percentile error, RMSLE and mean bias (all for the single-day distribution implied by each mixed model). Plots: histogram with fitted model densities, PIT Q–Q plot of all models, observed vs model percentiles, and the assumption plots. An **assumption checklist** (✓ / ! / ✕) covers distribution fit, log-normality, person effects, constant within-person variance, number of repeats, estimability of σ²b, FFQ–recall agreement, the consumption model, independence of probability and amount, zero imputation and convergence. You can change the settings or the distribution of a single nutrient, refit, and must **approve** before usual intakes are calculated.
+   - Zeros ≤ 3 % of recall days: replaced by mean/1,000,000 (configurable). Zeros > 3 %: two-part model (beta-binomial probability × amount, Joseph et al. 2025). With one recall per person the probability is not identifiable per person and the binomial is used; the app says so.
+4. **Usual intake.** Summary table and, per nutrient, the step-by-step calculation with the actual numbers, the distribution of observed vs usual intake, and participant values.
+5. **Adjustments & outliers.** Goldberg (as in the R script) and any number of other methods (IQR, ±k SD, MAD, percentiles, ranges or **your own formula with its reference**); fixed additions (e.g. breast milk, off by default); **flexible subgroups** on any participant variable — optional cut points with automatic names such as "Age (months) < 30", renameable, optionally by sex; EAR cut-point prevalence.
+6. **Food groups.** Recall items are grouped by IFCT food group (other foods = Purchased foods; recipes = Recipes or split into ingredient groups); FFQ food groups are matched to the same groups automatically (editable). The **major source groups** (fewest groups giving ≥ 80 % of intake) are pre-selected; you can change the selection and calculate food-group usual intake with the same model.
+7. **Export.** A six-sheet Excel workbook:
+   1. `Usual_Intake` – Participant ID, age, sex, anthropometry, usual intakes, an **Outlier** column and one flag column per method;
+   2. `FoodGroup_Usual_Intake` – usual intake from each selected food group;
+   3. `DR_Items_Nutrients` – the 24-h recall data as imported with item-wise nutrients;
+   4. `DR_Per_Participant` – recall nutrients, one row per participant;
+   5. `FFQ_Items_Nutrients` – the FFQ data as imported with food-group-wise nutrients;
+   6. `FFQ_Per_Participant` – FFQ nutrients, one row per participant;
 
-Click **Demo data** to try the whole flow with simulated data (one recall + FFQ, with anthropometry).
+   plus, optionally, a `Model_Summary` sheet and a `Plots` sheet with the figures of the nutrients you choose. Also a printable methods & results report, CSV and a project file.
+
+Click **Load demo data** to try the whole flow with simulated data.
+
+## Statistical methods document
+
+`docs/Statistical_Methods.pdf` (and `.html`) briefly explains every method with its formulae. The same text is in the app under **Methods & help**. Rebuild with `npm run docs`.
 
 ## Validation
 
@@ -85,4 +76,7 @@ Source layout:
 - `src/stats`: special functions, optimisers, LMM, gamma GLMM, beta-binomial, descriptive statistics and tests.
 - `src/io`: xlsx/zip/csv reading and writing.
 - `src/core`: ingestion, Recipe DB, nutrient detection, the usual-intake model, outliers, the formula language and analysis.
-- `src/ui`: the interface.
+- `src/core/foodgroups.js`, `src/core/export6.js`: food-group usual intake and the six-sheet workbook.
+- `src/stats/gof.js`: model-comparison error metrics.
+- `src/docs/methods.js`: the methods document (used by the app and `scripts/build-docs.mjs`).
+- `src/ui`: the interface; `assets/logo.svg`: the logo.

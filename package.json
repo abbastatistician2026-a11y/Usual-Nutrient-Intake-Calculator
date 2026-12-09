@@ -1,11 +1,12 @@
 {
   "name": "usual-nutrient-intake-calculator",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "Offline single-file app for usual nutrient intake (NCI/NRC measurement-error model, gamma/log-normal, beta-binomial two-part model)",
   "scripts": {
     "build": "node build.mjs",
+    "docs": "node scripts/build-docs.mjs",
     "test": "node test/stats.test.mjs && node test/pipeline.test.mjs"
   },
   "devDependencies": {
