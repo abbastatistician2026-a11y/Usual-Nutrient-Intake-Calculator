@@ -1,0 +1,358 @@
+// Turn uploaded files into one tidy observation table:
+//   { pid, instrument: 'DR' | 'FFQ', dayKey, day, values: {nutrient: number} }
+// plus participant information and item-level rows (for food-group analysis).
+//
+// Supported layouts
+//   wide      : one row per participant-day with nutrient columns (e.g. the combined file of the R script,
+//               where Recall == 1 is the 24-h recall and Recall == 2 the FFQ converted to a day)
+//   dr_items  : one row per food/recipe eaten in a 24-h recall (Food code, Quantity (grams) or Qty + Unit)
+//   ffq_items : one row per FFQ question (Food Category, Grams_per_day or frequency × quantity × unit)
+import { findColumn, num, str, normKey } from '../io/table.js';
+import { detectNutrientColumns } from './nutrients.js';
+import { resolveItem, toGrams, nutrientsFor, groupOf, GROUP_RECIPE, GROUP_UNMATCHED } from './recipedb.js';
+
+export const ID_CANDIDATES = ['Participant ID', 'Participant_ID', 'ParticipantID', 'participant_id', 'Screening ID of participant (child)', 'PID', 'Subject_ID', 'SubjectID', 'ID', 'Child_ID', 'Respondent_ID'];
+export const SEX_CANDIDATES = ['Sex', 'Gender', 'Gender1', 'sex_child', 'Child_sex'];
+export const AGE_MONTH_CANDIDATES = ['Age_Months', 'Age_in_months', 'Calculated Age (months)', 'Age_months', 'Age in months', 'AgeMonths', 'Age (months)'];
+export const AGE_DAY_CANDIDATES = ['days', 'Age_days', 'Age in days', 'AgeDays'];
+export const AGE_YEAR_CANDIDATES = ['Age', 'Age_years', 'Age in years', 'AgeYears'];
+
+const DR_ITEM_SIGNS = ['Food code', 'Food_code', 'FoodCode', 'Recipe_name', 'Recipe name', 'Quantity (grams)', 'Qty', 'DR_ID', 'Meal_type'];
+const FFQ_ITEM_SIGNS = ['Grams_per_day', 'Frequency_per_day', 'Frequency', 'Food Category', 'Food_Category', 'Qno', 'Not_consumed', 'gram_per_unit'];
+const ANTHRO_SIGNS = ['WHZ', 'WAZ', 'HAZ', 'WEIGHT_KG', 'Weight', 'LENGTH_CM', 'Height_CM', 'Length'];
+
+export function detectLayout(columns, records, catalogue) {
+  const has = (list) => list.filter((c) => findColumn(columns, [c])).length;
+  const dr = has(DR_ITEM_SIGNS), ffq = has(FFQ_ITEM_SIGNS), an = has(ANTHRO_SIGNS);
+  const nut = Object.keys(detectNutrientColumns(columns, records, catalogue).mapping).length;
+  if (ffq >= 3 && ffq >= dr) return 'ffq_items';
+  if (dr >= 3 && nut < 3) return 'dr_items';
+  if (nut >= 1) return 'wide';
+  if (an >= 2) return 'anthro';
+  if (dr >= 2) return 'dr_items';
+  return 'wide';
+}
+
+/** Suggested column mapping for a file of a given layout. */
+export function suggestMapping(layout, columns, records, catalogue) {
+  const f = (c) => findColumn(columns, c);
+  const base = {
+    idCol: f(ID_CANDIDATES),
+    sexCol: f(SEX_CANDIDATES),
+    ageMonthsCol: f(AGE_MONTH_CANDIDATES),
+    ageDaysCol: f(AGE_DAY_CANDIDATES),
+  };
+  if (layout === 'wide') {
+    const recallCol = f(['Recall', 'Recall_no', 'RecallNo', 'Recall number', 'Day', 'Visit', 'Instrument', 'Method', 'Source']);
+    const exclude = [base.idCol, base.sexCol, base.ageMonthsCol, base.ageDaysCol, recallCol].filter(Boolean);
+    const det = detectNutrientColumns(columns, records, catalogue, exclude);
+    // Default instrument rule: if the recall column has exactly the values 1 and 2 treat 2 as FFQ (R script convention)
+    let ffqValues = [];
+    if (recallCol) {
+      const vals = [...new Set(records.map((r) => str(r[recallCol])).filter(Boolean))];
+      const ffqLike = vals.filter((v) => /ffq|food ?freq/i.test(v));
+      if (ffqLike.length) ffqValues = ffqLike;
+      else if (vals.length === 2 && vals.includes('1') && vals.includes('2')) ffqValues = ['2'];
+    }
+    return { ...base, layout, recallCol, ffqValues, nutrientMap: det.mapping, nutrientHow: det.how, instrument: 'mixed' };
+  }
+  if (layout === 'dr_items') {
+    return {
+      ...base, layout,
+      dayCol: f(['DR_ID', 'Recall_ID', 'RecallID', 'Recall', 'Day', 'Recall_no', 'Visit']),
+      codeCol: f(['Food code', 'Food_code', 'FoodCode', 'Item_ID', 'Code', 'Recipe_ID']),
+      nameCol: f(['Recipe_name', 'Recipe name', 'Food_name', 'Food name', 'Item_name', 'Item']),
+      otherNameCol: f(['Other_recipe', 'Other recipe', 'Other_food', 'Other']),
+      gramsCol: f(['Quantity (grams)', 'Quantity_grams', 'Grams', 'Weight_g', 'Amount_g', 'Quantity_g']),
+      qtyCol: f(['Qty', 'Quantity', 'Amount', 'Portion']),
+      unitCol: f(['Unit', 'Units', 'Portion_unit']),
+      mealCol: f(['Meal_type', 'Meal type', 'Meal']),
+    };
+  }
+  if (layout === 'ffq_items') {
+    return {
+      ...base, layout,
+      qnoCol: f(['Qno', 'Q_no', 'Question', 'QNo']),
+      nameCol: f(['Food_Name', 'Food name', 'FFQ_food_group', 'Item']),
+      catCol: f(['Food Category', 'Food_Category', 'FoodCategory', 'Category']),
+      gramsDayCol: f(['Grams_per_day', 'Grams per day', 'g_per_day', 'GramsPerDay']),
+      perDayCol: f(['Frequency_per_day', 'Frequency per day', 'Per_day', 'Times_per_day']),
+      freqCol: f(['Frequency', 'Frequency_raw', 'Freq']),
+      qtyCol: f(['Quantity', 'Qty', 'Amount']),
+      unitCol: f(['Unit', 'Units']),
+      gpuCol: f(['gram_per_unit', 'Grams_per_unit', 'grams per unit']),
+      notConsumedCol: f(['Not_consumed', 'Not consumed', 'NotConsumed']),
+      responseCol: f(['Response', 'Consumed']),
+    };
+  }
+  if (layout === 'anthro') {
+    return {
+      ...base, layout,
+      ageYearsCol: f(AGE_YEAR_CANDIDATES),
+      weightCol: f(['WEIGHT_KG', 'Weight_KG', 'Weight', 'WEIGHT', 'Weight (kg)', 'wt']),
+      heightCol: f(['LENGTH_CM', 'Length_CM', 'Length', 'HEIGHT_CM', 'Height_CM', 'Height', 'Height (cm)', 'ht']),
+      whzCol: f(['WHZ', 'whz', 'WLZ']),
+    };
+  }
+  return base;
+}
+
+/** Clean participant IDs consistently across files. */
+export function makeIdCleaner(opts) {
+  return (v) => {
+    let s = str(v).toUpperCase();
+    if (opts.idReplaceO) s = s.replace(/O/g, '0');
+    if (opts.idStripSpaces) s = s.replace(/\s+/g, '');
+    return s;
+  };
+}
+
+export function cleanSex(v) {
+  const s = normKey(v);
+  if (!s) return '';
+  if (/^(m|male|boy|man|1)$/.test(s)) return 'Male';
+  if (/^(f|female|girl|woman|2)$/.test(s)) return 'Female';
+  return str(v);
+}
+
+function naturalCompare(a, b) {
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+}
+
+/**
+ * Process all intake files into observations.
+ * files: [{ name, columns, records, mapping, role: 'intake' }]
+ * Returns { observations, people: Map(pid → info), items: [...], issues: [...], nutrients: [...] }
+ */
+export function processIntake(files, { catalogue, dbIndex, idClean }) {
+  const obsMap = new Map(); // key pid|instrument|dayKey → obs
+  const people = new Map();
+  const items = [];
+  const issues = [];
+  const nutrientsSeen = new Set();
+  const note = (person, field, value) => {
+    if (!people.has(person)) people.set(person, {});
+    const p = people.get(person);
+    if (value !== null && value !== undefined && value !== '' && (p[field] === undefined || p[field] === null || p[field] === '')) p[field] = value;
+  };
+  const getObs = (pid, instrument, dayKey, file) => {
+    const k = `${pid}\u0000${instrument}\u0000${dayKey}`;
+    if (!obsMap.has(k)) obsMap.set(k, { pid, instrument, dayKey, values: {}, files: new Set() });
+    const o = obsMap.get(k);
+    o.files.add(file);
+    return o;
+  };
+  for (const file of files) {
+    const m = file.mapping;
+    if (!m || !m.idCol) { issues.push({ file: file.name, severity: 'Error', issue: 'No participant ID column selected' }); continue; }
+    const recInfo = (r, pid) => {
+      if (m.sexCol) note(pid, 'sex', cleanSex(r[m.sexCol]));
+      if (m.ageMonthsCol) note(pid, 'ageMonths', num(r[m.ageMonthsCol]));
+      if (m.ageDaysCol) note(pid, 'ageDays', num(r[m.ageDaysCol]));
+    };
+    if (m.layout === 'wide') {
+      const nmap = m.nutrientMap || {};
+      const keys = Object.keys(nmap).filter((k) => nmap[k]);
+      keys.forEach((k) => nutrientsSeen.add(k));
+      const ffqSet = new Set((m.ffqValues || []).map((v) => str(v)));
+      for (const r of file.records) {
+        const pid = idClean(r[m.idCol]);
+        if (!pid) continue;
+        recInfo(r, pid);
+        let instrument = 'DR', dayKey = '1';
+        if (m.instrument === 'DR' || m.instrument === 'FFQ') instrument = m.instrument;
+        if (m.recallCol) {
+          const rv = str(r[m.recallCol]);
+          if (m.instrument !== 'DR' && ffqSet.has(rv)) instrument = 'FFQ';
+          dayKey = rv || '1';
+        }
+        if (instrument === 'FFQ') dayKey = 'FFQ';
+        const o = getObs(pid, instrument, dayKey, file.name);
+        for (const k of keys) {
+          const v = num(r[nmap[k]]);
+          if (v === null) continue;
+          o.values[k] = (o.values[k] || 0) + v; // duplicated rows for the same day are summed
+        }
+      }
+    } else if (m.layout === 'dr_items') {
+      if (!dbIndex) { issues.push({ file: file.name, severity: 'Error', issue: 'Item-level recall data needs the Recipe & Nutrient database. Load it in step 1.' }); continue; }
+      dbIndex.keys.forEach((k) => nutrientsSeen.add(k));
+      file.records.forEach((r, i) => {
+        const pid = idClean(r[m.idCol]);
+        if (!pid) return;
+        recInfo(r, pid);
+        const dayKey = m.dayCol ? str(r[m.dayCol]) || '1' : '1';
+        const o = getObs(pid, 'DR', dayKey, file.name);
+        const code = m.codeCol ? r[m.codeCol] : '';
+        let nm = m.nameCol ? str(r[m.nameCol]) : '';
+        const other = m.otherNameCol ? str(r[m.otherNameCol]) : '';
+        const names = [];
+        if (nm && !/^others?$/i.test(nm)) names.push(nm);
+        if (other) names.push(other);
+        if (nm) names.push(nm);
+        const unit = m.unitCol ? str(r[m.unitCol]) : '';
+        const { item, how } = resolveItem(dbIndex, { code, names, unit });
+        let grams = m.gramsCol ? num(r[m.gramsCol]) : null;
+        let gramsHow = grams !== null ? 'grams column' : '';
+        if (grams === null && item && m.qtyCol) {
+          const g = toGrams(dbIndex, item, r[m.qtyCol], unit);
+          grams = g.grams;
+          gramsHow = g.how;
+        }
+        const label = other && /^others?$/i.test(nm) ? other : nm || other || str(code);
+        const row = {
+          file: file.name, row: i + 2, pid, dayKey, instrument: 'DR',
+          code: item ? item.code : str(code), name: item ? item.name : label, recordedName: label,
+          itemType: item ? item.type : '', source: item ? item.source : '',
+          group: groupOf(item), ifctCategory: item ? item.category : '',
+          meal: m.mealCol ? str(r[m.mealCol]) : '',
+          qty: m.qtyCol ? r[m.qtyCol] : null, unit, grams, gramsHow, match: how,
+          nutrients: {}, item,
+        };
+        if (!item) {
+          issues.push({ file: file.name, row: i + 2, pid, severity: 'Warning', issue: 'Food/recipe not found in database', detail: `${label || '(blank)'} — ${how}. Counted as 0.` });
+        } else if (grams === null) {
+          issues.push({ file: file.name, row: i + 2, pid, severity: 'Warning', issue: 'Quantity could not be converted to grams', detail: `${item.name}: ${gramsHow}. Counted as 0.` });
+        } else {
+          row.nutrients = nutrientsFor(item, grams, dbIndex.keys);
+          if (item.incomplete) issues.push({ file: file.name, row: i + 2, pid, severity: 'Info', issue: 'Recipe has incomplete nutrient data', detail: `${item.name}: ${(item.problems || []).join('; ')}` });
+        }
+        for (const k of dbIndex.keys) {
+          const v = row.nutrients[k];
+          if (v !== null && v !== undefined) o.values[k] = (o.values[k] || 0) + v;
+          else if (o.values[k] === undefined) o.values[k] = 0;
+        }
+        items.push(row);
+      });
+    } else if (m.layout === 'ffq_items') {
+      if (!dbIndex) { issues.push({ file: file.name, severity: 'Error', issue: 'Item-level FFQ data needs the Recipe & Nutrient database (FFQ category nutrients). Load it in step 1.' }); continue; }
+      dbIndex.keys.forEach((k) => nutrientsSeen.add(k));
+      file.records.forEach((r, i) => {
+        const pid = idClean(r[m.idCol]);
+        if (!pid) return;
+        recInfo(r, pid);
+        const o = getObs(pid, 'FFQ', 'FFQ', file.name);
+        for (const k of dbIndex.keys) if (o.values[k] === undefined) o.values[k] = 0;
+        const res = ffqRowGrams(r, m, dbIndex);
+        const cat = ffqCategory(r, m, dbIndex);
+        const row = {
+          file: file.name, row: i + 2, pid, dayKey: 'FFQ', instrument: 'FFQ',
+          code: m.qnoCol ? str(r[m.qnoCol]) : '', name: m.nameCol ? str(r[m.nameCol]) : '',
+          group: cat ? cat.category : GROUP_UNMATCHED, grams: res.grams, gramsHow: res.how, nutrients: {},
+        };
+        if (res.grams === null) {
+          issues.push({ file: file.name, row: i + 2, pid, severity: 'Warning', issue: 'FFQ grams per day unknown', detail: `${row.name}: ${res.how}. Counted as 0.` });
+        } else if (res.grams > 0 && !cat) {
+          issues.push({ file: file.name, row: i + 2, pid, severity: 'Warning', issue: 'FFQ food category has no nutrient values', detail: `${row.name} (${m.catCol ? str(r[m.catCol]) : ''}). Counted as 0.` });
+        } else if (cat) {
+          for (const k of dbIndex.keys) {
+            const pg = cat.per1g[k];
+            const v = pg === null || pg === undefined ? null : pg * res.grams;
+            row.nutrients[k] = v;
+            if (v !== null) o.values[k] += v;
+          }
+        }
+        items.push(row);
+      });
+    }
+  }
+  // number the recall days within participant (natural order of the day identifiers)
+  const observations = [...obsMap.values()];
+  const byPid = new Map();
+  for (const o of observations) {
+    if (o.instrument !== 'DR') { o.day = 0; continue; }
+    if (!byPid.has(o.pid)) byPid.set(o.pid, []);
+    byPid.get(o.pid).push(o);
+  }
+  for (const arr of byPid.values()) {
+    arr.sort((a, b) => naturalCompare(a.dayKey, b.dayKey));
+    arr.forEach((o, i) => { o.day = i + 1; });
+  }
+  for (const o of observations) o.files = [...o.files].join(', ');
+  return { observations, people, items, issues, nutrients: [...nutrientsSeen] };
+}
+
+function ffqRowGrams(r, m, idx) {
+  const yes = (v) => /^(1|yes|y|true|not consumed|never)$/i.test(str(v));
+  if (m.notConsumedCol && yes(r[m.notConsumedCol])) return { grams: 0, how: 'Not consumed' };
+  if (m.responseCol && /^(no|n|0|never|not consumed)$/i.test(str(r[m.responseCol]))) return { grams: 0, how: 'Response: not consumed' };
+  if (m.gramsDayCol) {
+    const g = num(r[m.gramsDayCol]);
+    if (g !== null) return { grams: g, how: 'Grams_per_day column' };
+  }
+  let perDay = m.perDayCol ? num(r[m.perDayCol]) : null;
+  let how = 'Frequency_per_day column';
+  if (perDay === null && m.freqCol) {
+    const f = str(r[m.freqCol]);
+    if (idx.ffqFreqIdx.has(normKey(f))) { perDay = idx.ffqFreqIdx.get(normKey(f)); how = `"${f}" = ${perDay} per day (FFQ frequencies table)`; }
+  }
+  if (perDay === 0) return { grams: 0, how: 'Frequency = 0' };
+  const qty = m.qtyCol ? num(r[m.qtyCol]) : null;
+  let gpu = m.gpuCol ? num(r[m.gpuCol]) : null;
+  if (gpu === null && m.unitCol) {
+    const group = ffqGroupName(r, m, idx);
+    const k = `${normKey(group)}\u0000${normKey(idx.canonUnit(r[m.unitCol]))}`;
+    if (idx.ffqPortionIdx.has(k)) gpu = idx.ffqPortionIdx.get(k);
+    if (normKey(idx.canonUnit(r[m.unitCol])) === 'grams') gpu = 1;
+  }
+  if (perDay === null || qty === null || gpu === null) return { grams: null, how: `Missing ${[perDay === null && 'frequency', qty === null && 'quantity', gpu === null && 'grams per unit'].filter(Boolean).join(', ')}` };
+  return { grams: perDay * qty * gpu, how: `${how}; ${qty} × ${gpu} g` };
+}
+
+function ffqGroupName(r, m, idx) {
+  if (m.qnoCol) {
+    const g = idx.ffqGroupByQno.get(str(r[m.qnoCol]));
+    if (g) return g.FFQ_food_group;
+  }
+  return m.nameCol ? str(r[m.nameCol]) : '';
+}
+
+function ffqCategory(r, m, idx) {
+  const tryCat = (c) => (c ? idx.ffqCatIdx.get(normKey(c)) : null);
+  let hit = m.catCol ? tryCat(r[m.catCol]) : null;
+  if (!hit && m.qnoCol) {
+    const g = idx.ffqGroupByQno.get(str(r[m.qnoCol]));
+    if (g) hit = tryCat(g.Food_Category);
+  }
+  if (!hit && m.nameCol) {
+    const g = idx.ffqGroupByName.get(normKey(r[m.nameCol]));
+    if (g) hit = tryCat(g.Food_Category);
+  }
+  return hit;
+}
+
+/** Merge anthropometry into participant info. */
+export function processAnthro(file, idClean, people) {
+  const m = file.mapping;
+  let matched = 0;
+  const unmatched = [];
+  for (const r of file.records) {
+    const pid = idClean(r[m.idCol]);
+    if (!pid) continue;
+    if (!people.has(pid)) { unmatched.push(pid); people.set(pid, { anthroOnly: true }); }
+    else matched++;
+    const p = people.get(pid);
+    const set = (field, v) => { if (v !== null && v !== undefined && v !== '') p[field] = v; };
+    if (m.sexCol) set('sex', cleanSex(r[m.sexCol]));
+    if (m.ageMonthsCol) set('ageMonths', num(r[m.ageMonthsCol]));
+    if (m.ageDaysCol) set('ageDays', num(r[m.ageDaysCol]));
+    if (m.ageYearsCol) set('ageYears', num(r[m.ageYearsCol]));
+    if (m.weightCol) set('weightKg', num(r[m.weightCol]));
+    if (m.heightCol) set('heightCm', num(r[m.heightCol]));
+    if (m.whzCol) set('WHZ', num(r[m.whzCol]));
+    for (const extra of m.extraCols || []) set(extra, r[extra]);
+  }
+  return { matched, unmatched };
+}
+
+/** Fill derived ages. */
+export function finaliseAges(people) {
+  for (const p of people.values()) {
+    if (p.ageDays == null && p.ageMonths != null) p.ageDays = p.ageMonths * 30.4375;
+    if (p.ageMonths == null && p.ageDays != null) p.ageMonths = p.ageDays / 30.4375;
+    if (p.ageYears == null && p.ageMonths != null) p.ageYears = p.ageMonths / 12;
+    if (p.ageMonths == null && p.ageYears != null) { p.ageMonths = p.ageYears * 12; p.ageDays = p.ageMonths * 30.4375; }
+  }
+}
+
+export { GROUP_RECIPE };
