@@ -23,17 +23,18 @@ export const PRESET_FFQ_RULES = [
   ['oil', ['3_4', 'oil'], 'Edible Oils and Fats'],
   ['other_vegetables', ['3_5', 'other raw vegetables', 'other vegetables'], 'Other vegetables'],
   ['fruits', ['3_6', 'fruits'], 'Fruits'],
+  // before the milk rule, so that "milk" does not catch them: sweet milk dalia is a THR food, milkshakes are purchased foods
+  ['sweet_milk_dalia', ['3_19', 'sweet milk dalia'], 'THR Foods'],
+  ['beverages', ['3_13', 'beverages', 'milkshakes', 'milk shakes'], 'Purchased from outside'],
   ['milk_and_products', ['3_7', 'milk', 'curds'], 'Milk and Milk Products'],
   ['nuts_and_seeds', ['3_8', 'nuts', 'seeds'], 'Nuts and Oil Seeds'],
   ['other_sweets', ['3_9', 'desserts', 'halwa', 'kheer'], 'Purchased from outside'],
   ['cake_barfi_ladoo', ['3_10', 'cake', 'barfi', 'laddoo'], 'Purchased from outside'],
   ['pakaged_foods', ['3_12', 'packaged', 'chocolates'], 'Purchased from outside'],
-  ['beverages', ['3_13', 'beverages', 'milkshakes'], 'Purchased from outside'],
   ['chips', ['3_14', 'chips'], 'Purchased from outside'],
   ['namkeen', ['3_15', 'namkin', 'bhujia'], 'Purchased from outside'],
   ['noodles_chaats', ['3_16', 'noodles', 'chaats'], 'Purchased from outside'],
   ['pappad_khara_chakli', ['3_17', 'papad', 'chakli'], 'Purchased from outside'],
-  ['sweet_milk_dalia', ['3_19', 'sweet milk dalia'], 'THR Foods'],
   ['panjiri', ['3_20', 'panjiri'], 'THR Foods'],
   ['rice_channa_khichari', ['3_21', 'rice channa khichari'], 'THR Foods'],
   ['sweet_bajra_biscuits', ['3_22', 'bajra biscuits'], 'THR Foods'],
@@ -80,8 +81,11 @@ const IFCT_EXTRA = {
   'Purchased foods': 'Purchased from outside',
 };
 
+export const SCHEME_VERSION = 2;
+
 export function defaultScheme() {
   return {
+    version: SCHEME_VERSION,
     rules: PRESET_FFQ_RULES.map((r) => ({ ...r, words: [...r.words] })),
     drMap: { ...PRESET_DR_MAP, ...IFCT_EXTRA },
     ffqOverrides: {}, // lower-cased FFQ text → harmonised group chosen by the user
@@ -225,4 +229,19 @@ export function discrepancies(groupObs, groups, key, qnorm) {
     out.push({ group: g, n, dr: mean(a), ffq: mean(b), diff: md, sd, lo: half === null ? null : md - half, hi: half === null ? null : md + half });
   }
   return out.sort((x, y) => (y.diff ?? -Infinity) - (x.diff ?? -Infinity));
+}
+
+/** Bring a saved scheme up to date: version 2 tries the sweet-milk-dalia and beverages rules before the milk rule. */
+export function migrateScheme(sc) {
+  if (!sc || (sc.version || 1) >= SCHEME_VERSION) return sc;
+  const rules = [...(sc.rules || [])];
+  const milk = rules.findIndex((r) => r.category === 'milk_and_products');
+  if (milk >= 0) {
+    const move = rules.filter((r, i) => i > milk && (r.category === 'sweet_milk_dalia' || r.category === 'beverages'));
+    const rest = rules.filter((r) => !move.includes(r));
+    rest.splice(rest.findIndex((r) => r.category === 'milk_and_products'), 0, ...move);
+    sc.rules = rest;
+  }
+  sc.version = SCHEME_VERSION;
+  return sc;
 }

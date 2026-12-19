@@ -5,7 +5,7 @@
 import { h, select, table, fmtNum, badge, toast, download } from '../dom.js';
 import { state, render, go, nutrientInfo, saveLocal, analysedNutrients } from '../state.js';
 import { ffqGroupsOf, targetGroupsOf, suggestFfqMatches, groupObservations, contributions, majorGroups, runFoodGroups, NOT_MAPPED, drPartsOf } from '../../core/foodgroups.js';
-import { defaultScheme, schemeGroups, makeHarmoniser, ffqTextTable, drGroupTable, discrepancies, ffqTextColumn, drGroupColumn, GRAMS_KEY, H_UNMATCHED } from '../../core/harmonise.js';
+import { defaultScheme, migrateScheme, schemeGroups, makeHarmoniser, ffqTextTable, drGroupTable, discrepancies, ffqTextColumn, drGroupColumn, GRAMS_KEY, H_UNMATCHED } from '../../core/harmonise.js';
 import { qnorm } from '../../stats/special.js';
 import { GROUP_RECIPE, GROUP_PURCHASED } from '../../core/recipedb.js';
 import { horizontalBarChart, divergingBarChart, svgToPng, COLORS } from '../charts.js';
@@ -31,6 +31,7 @@ export function fgData() {
   const hasFfqItems = ing.items.some((i) => i.instrument === 'FFQ');
   if (!fg.grouping) fg.grouping = hasFfqItems ? 'harmonised' : 'ifct';
   if (!fg.scheme) fg.scheme = defaultScheme();
+  migrateScheme(fg.scheme);
   if (!fg.disc) fg.disc = { key: GRAMS_KEY, groups: null, ci: true };
   const harm = fg.grouping === 'harmonised';
   const H = harm ? makeHarmoniser(fg.scheme, state.files) : null;
