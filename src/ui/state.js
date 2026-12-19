@@ -1,4 +1,5 @@
 // Application state shared by all views.
+import { defaultScheme, GRAMS_KEY } from '../core/harmonise.js';
 import { DEFAULT_SETTINGS } from '../core/usual.js';
 import { defaultAdditions, defaultSubgroups, participantTable, applyAdditions, applyOutliers } from '../core/analysis.js';
 import { defaultMethods } from '../core/outliers.js';
@@ -34,7 +35,7 @@ export const state = {
   postLog: [],
   reports: [],
   summarySet: null,
-  fg: { recipeMode: 'keep', ffqMap: null, selected: null, nutrients: null, results: null, stale: false, target: 80, view: null },
+  fg: { grouping: null, scheme: defaultScheme(), disc: { key: GRAMS_KEY, groups: null, ci: true }, recipeMode: 'keep', ffqMap: null, selected: null, nutrients: null, results: null, stale: false, target: 80, view: null },
   exportOpts: { details: false, drPerDay: false, plotNutrients: [], plotKinds: { compare: true, assumptions: false, usual: true }, modelSheet: false },
   ffqCatMap: {}, // FFQ category in the data (letters-only key) → nutrient-database category chosen by the user
   ffqMatchOpen: false,
@@ -72,6 +73,7 @@ export function catalogue() {
 }
 
 export function nutrientInfo(key) {
+  if (key === GRAMS_KEY) return { key, unit: 'g', label: 'Food amount (g)' };
   const n = catalogue().find((c) => c.key === key) || { key, unit: '' };
   return { key, unit: n.unit, label: nutrientLabel(key, n.unit) };
 }
@@ -109,7 +111,7 @@ function persisted() {
     options: state.options, settings: state.settings, additions: state.additions, methods: state.methods,
     subgroups: state.subgroups, ear: state.ear, library: state.library,
     ffqCatMap: state.ffqCatMap,
-    fg: { recipeMode: state.fg.recipeMode, target: state.fg.target },
+    fg: { recipeMode: state.fg.recipeMode, target: state.fg.target, grouping: state.fg.grouping, scheme: state.fg.scheme },
     exportOpts: { ...state.exportOpts, plotNutrients: [] },
   };
 }
@@ -125,7 +127,7 @@ export function loadLocal() {
 export function projectJson() {
   return {
     app: 'Usual Intake Calculator', version: 2, savedAt: new Date().toISOString(), ...persisted(),
-    fgFull: { recipeMode: state.fg.recipeMode, ffqMap: state.fg.ffqMap, selected: state.fg.selected, nutrients: state.fg.nutrients, target: state.fg.target },
+    fgFull: { grouping: state.fg.grouping, scheme: state.fg.scheme, disc: state.fg.disc, recipeMode: state.fg.recipeMode, ffqMap: state.fg.ffqMap, selected: state.fg.selected, nutrients: state.fg.nutrients, target: state.fg.target },
     mappings: state.files.map((f) => ({ fileName: f.fileName, sheet: f.sheet, role: f.role, mapping: f.mapping })),
   };
 }

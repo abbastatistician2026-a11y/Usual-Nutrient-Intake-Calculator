@@ -289,3 +289,10 @@ tr.muted-row td { color: var(--muted, #6b7280); background: #f8fafc; }
 .filter-file + .filter-file { margin-top: 18px; border-top: 1px solid #e5e7eb; padding-top: 12px; }
 .filter-file h3 { margin: 4px 0 8px; font-size: 15px; }
 .btn-row.inline { display: inline-flex; gap: 6px; margin-left: 10px; }
+.harm-summary { margin-top: 12px; }
+.harm-summary p { margin: 6px 0; }
+.mt { margin-top: 12px; }
+table.rules input[type=text] { width: 100%; min-width: 120px; }
+table.rules input.wide { min-width: 300px; }
+td.nowrap { white-space: nowrap; }
+.chip.static { cursor: default; margin: 2px; }

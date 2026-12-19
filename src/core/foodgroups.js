@@ -8,6 +8,7 @@
 import { GROUP_RECIPE, GROUP_PURCHASED, GROUP_UNMATCHED } from './recipedb.js';
 import { estimateNutrient } from './usual.js';
 import { normKey, matchKey } from '../io/table.js';
+import { GRAMS_KEY } from './harmonise.js';
 
 export const NOT_MAPPED = '(not used)';
 
@@ -40,11 +41,15 @@ function drParts(row, keys, recipeMode) {
       const group = c.isIFCT ? c.category || 'IFCT (no group)' : c.code ? GROUP_PURCHASED : GROUP_UNMATCHED;
       const nut = {};
       for (const k of keys) nut[k] = c.perGram[k] === null || c.perGram[k] === undefined ? null : c.perGram[k] * row.grams;
+      nut[GRAMS_KEY] = Number.isFinite(c.rawPerGram) ? c.rawPerGram * row.grams : null; // raw ingredient weight
       return { group, nutrients: nut };
     });
   }
-  return [{ group: row.group || GROUP_UNMATCHED, nutrients: row.nutrients || {} }];
+  return [{ group: row.group || GROUP_UNMATCHED, nutrients: { ...(row.nutrients || {}), [GRAMS_KEY]: Number.isFinite(row.grams) ? row.grams : null } }];
 }
+
+/** The parts of a 24-h recall row as grouped (exported for the harmonisation window). */
+export function drPartsOf(row, recipeMode) { return drParts(row, [], recipeMode); }
 
 /** Distinct FFQ food groups found in the FFQ items. */
 export function ffqGroupsOf(items) {
@@ -116,7 +121,8 @@ export function suggestFfqMapping(ffqGroups, targets, dbIndex, recipeMode) {
  * observations: the person-days of the analysis (all instruments)
  * Returns Map(group → observations [{pid, instrument, dayKey, day, values}]).
  */
-export function groupObservations(observations, items, keys, { recipeMode = 'keep', ffqMap = {}, groups }) {
+export function groupObservations(observations, items, keysIn, { recipeMode = 'keep', ffqMap = {}, groups, harmonise = null }) {
+  const keys = keysIn.includes(GRAMS_KEY) ? keysIn : [...keysIn, GRAMS_KEY]; // the amount eaten is always carried along
   const acc = new Map(); // group → Map(obsKey → values)
   const okey = (pid, instrument, dayKey) => `${pid}\u0000${instrument}\u0000${dayKey}`;
   const add = (group, k, nut) => {
@@ -129,10 +135,14 @@ export function groupObservations(observations, items, keys, { recipeMode = 'kee
   const mapByKey = new Map(Object.entries(ffqMap || {}).map(([k, v]) => [matchKey(k), v]));
   for (const r of items) {
     const k = okey(r.pid, r.instrument, r.dayKey);
-    if (r.instrument === 'DR') for (const p of drParts(r, keys, recipeMode)) add(p.group, k, p.nutrients);
-    else {
+    if (r.instrument === 'DR') {
+      if (harmonise) for (const p of drParts(r, keys, harmonise.drColumn(r) ? 'keep' : recipeMode)) add(harmonise.dr(r, p.group), k, p.nutrients);
+      else for (const p of drParts(r, keys, recipeMode)) add(p.group, k, p.nutrients);
+    } else if (harmonise) {
+      add(harmonise.ffq(r), k, { ...(r.nutrients || {}), [GRAMS_KEY]: Number.isFinite(r.grams) ? r.grams : null });
+    } else {
       const g = mapByKey.get(matchKey(r.ffqGroup || GROUP_UNMATCHED));
-      if (g && g !== NOT_MAPPED) add(g, k, r.nutrients || {});
+      if (g && g !== NOT_MAPPED) add(g, k, { ...(r.nutrients || {}), [GRAMS_KEY]: Number.isFinite(r.grams) ? r.grams : null });
     }
   }
   const out = new Map();

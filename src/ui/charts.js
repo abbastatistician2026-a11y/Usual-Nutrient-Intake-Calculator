@@ -337,3 +337,60 @@ export async function svgToPng(svg, scale = 2) {
   const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
   return { png: new Uint8Array(await blob.arrayBuffer()), width: w, height: hgt };
 }
+
+/**
+ * Diverging horizontal bars around zero (e.g. FFQ − DR difference per food group), largest at the top.
+ * rows: [{label, value, lo, hi, tip}] — lo/hi draw a 95% CI whisker when given.
+ */
+export function divergingBarChart(rows, { title = '', xLabel = '', posColor = COLORS[0], negColor = '#d62728', ci = true, note = '' } = {}) {
+  const items = rows.filter((r) => Number.isFinite(r.value));
+  if (!items.length) return notEnough();
+  const rowH = 30, width = 720;
+  const left = Math.min(260, Math.max(110, 14 + 6.9 * Math.max(...items.map((i) => i.label.length))));
+  const top = title ? 44 : 14, bottom = 52, right = 24;
+  const height = top + items.length * rowH + bottom;
+  const vals = items.flatMap((i) => [i.value, ci && Number.isFinite(i.lo) ? i.lo : i.value, ci && Number.isFinite(i.hi) ? i.hi : i.value, 0]);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = (hi - lo || 1) * 0.04;
+  lo -= lo < 0 ? pad : 0; hi += hi > 0 ? pad : 0;
+  const ticks = niceTicks(lo, hi, 7);
+  lo = Math.min(lo, ticks[0]); hi = Math.max(hi, ticks[ticks.length - 1]);
+  const iw = width - left - right;
+  const sx = (v) => left + ((v - lo) / (hi - lo || 1)) * iw;
+  const svg = h('svg:svg', { viewBox: `0 0 ${width} ${height}`, width, height, class: 'chart', role: 'img', 'aria-label': title || 'chart', 'font-family': FONT, style: 'max-width:100%;height:auto' });
+  svg.appendChild(h('svg:rect', { x: 0, y: 0, width, height, fill: '#fff' }));
+  if (title) svg.appendChild(txt(width / 2, 24, title, { anchor: 'middle', fill: INK, size: 14.5, weight: 700 }));
+  const plotBottom = top + items.length * rowH + 6;
+  for (const t of ticks) {
+    if (t < lo - 1e-12 || t > hi + 1e-12) continue;
+    svg.appendChild(h('svg:line', { x1: sx(t), x2: sx(t), y1: top - 6, y2: plotBottom, stroke: GRID, 'stroke-width': 1 }));
+    svg.appendChild(h('svg:line', { x1: sx(t), x2: sx(t), y1: plotBottom, y2: plotBottom + 5, stroke: INK2 }));
+    svg.appendChild(txt(sx(t), plotBottom + 19, tickLabel(t), { anchor: 'middle', fill: INK2, size: 11.5 }));
+  }
+  svg.appendChild(h('svg:line', { x1: left, x2: left + iw, y1: plotBottom, y2: plotBottom, stroke: INK2, 'stroke-width': 1.2 }));
+  svg.appendChild(h('svg:line', { x1: left, x2: left, y1: top - 6, y2: plotBottom, stroke: INK2, 'stroke-width': 1.2 }));
+  if (xLabel) svg.appendChild(txt(left + iw / 2, height - 10, xLabel, { anchor: 'middle', fill: INK, size: 12.5, weight: 600 }));
+  const tip = tooltip();
+  items.forEach((it, i) => {
+    const y = top + i * rowH;
+    const cy = y + rowH / 2;
+    svg.appendChild(h('svg:line', { x1: left - 5, x2: left, y1: cy, y2: cy, stroke: INK2 }));
+    svg.appendChild(txt(left - 9, cy + 4, it.label.length > 36 ? `${it.label.slice(0, 35)}…` : it.label, { anchor: 'end', fill: INK, size: 12.5 }));
+    const x0 = sx(0), x1 = sx(it.value);
+    const bar = h('svg:rect', { x: Math.min(x0, x1), y: y + 6, width: Math.max(1, Math.abs(x1 - x0)), height: rowH - 12, fill: it.value >= 0 ? posColor : negColor });
+    const hit = h('svg:rect', { x: left, y, width: iw, height: rowH, fill: 'transparent' });
+    for (const el of [bar, hit]) {
+      el.addEventListener('mousemove', (e) => showTip(tip, svg, e, it.tip || `<b>${esc(it.label)}</b><br>${tickLabel(it.value)}`));
+      el.addEventListener('mouseleave', () => { tip.hidden = true; });
+    }
+    svg.appendChild(bar);
+    if (ci && Number.isFinite(it.lo) && Number.isFinite(it.hi)) {
+      const a = sx(it.lo), b = sx(it.hi);
+      svg.appendChild(h('svg:line', { x1: a, x2: b, y1: cy, y2: cy, stroke: INK, 'stroke-width': 1.3, 'pointer-events': 'none' }));
+      for (const x of [a, b]) svg.appendChild(h('svg:line', { x1: x, x2: x, y1: cy - 5, y2: cy + 5, stroke: INK, 'stroke-width': 1.3, 'pointer-events': 'none' }));
+    }
+    svg.appendChild(hit);
+  });
+  svg.appendChild(h('svg:line', { x1: sx(0), x2: sx(0), y1: top - 6, y2: plotBottom, stroke: INK, 'stroke-width': 1.2, 'stroke-dasharray': '4 3', 'pointer-events': 'none' }));
+  return figure(svg, tip, note, { title });
+}

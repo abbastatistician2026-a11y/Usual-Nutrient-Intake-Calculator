@@ -195,7 +195,7 @@ function calcRecipe(r, ings, items, keys) {
       contrib[k] = v;
       if (v !== null) { totals[k] += v; has[k] = true; }
     }
-    comp.push({ code, name: food ? food.name : str(ing.Ingredient), category: food ? food.category : '', source: food ? food.source : '', isIFCT: food ? food.isIFCT : false, total: contrib });
+    comp.push({ code, name: food ? food.name : str(ing.Ingredient), category: food ? food.category : '', source: food ? food.source : '', isIFCT: food ? food.isIFCT : false, rawG: g, total: contrib });
   }
   for (const k of keys) if (!has[k]) totals[k] = null;
   const entered = /^entered$/i.test(str(r.Nutrient_source));
@@ -217,7 +217,7 @@ function calcRecipe(r, ings, items, keys) {
   const composition = comp.map((c) => {
     const perGram = {};
     for (const k of keys) perGram[k] = c.total[k] === null ? null : c.total[k] / denom;
-    return { ...c, perGram };
+    return { ...c, perGram, rawPerGram: c.rawG === null ? null : c.rawG / denom };
   });
   if (!ings.length) problems.push('Recipe has no ingredients');
   return { gramsPerUnit: gpu, per100, composition, incomplete: problems.length > 0, problems, entered: false };
