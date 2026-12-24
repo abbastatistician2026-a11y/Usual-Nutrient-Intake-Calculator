@@ -173,6 +173,8 @@ export function runMethod(method, rows, resolveVar) {
       extra.BMR = B.map((v) => (v === null ? null : v));
       extra.EI_BMR_ratio = ratio.map((v) => (Number.isFinite(v) ? v : null));
       summary = `CV of energy intake ${cvEI.toFixed(1)}%. Cut-offs for EI:BMR (PAL ${p.pal}): male ${cut.Male[0].toFixed(3)}–${cut.Male[1].toFixed(3)}, female ${cut.Female[0].toFixed(3)}–${cut.Female[1].toFixed(3)}.${nNA ? ` ${nNA} participant(s) could not be evaluated (missing sex, weight, height, age or energy)${p.missingAs === 'flag' ? ' and are flagged' : ''}.` : ''}`;
+      const children = rows.filter((r, i) => flags[i] !== null && r.ageYears !== null && r.ageYears !== '' && Number(r.ageYears) < 18).length;
+      if (children && p.bmrEquation === 'hb_rscript') summary += ` Check this: ${children} evaluated participant(s) are under 18, and the Harris–Benedict equation was made for adults, so the flags may be wrong. Consider a Schofield equation.`;
       method._cutoffs = cut;
       break;
     }

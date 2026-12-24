@@ -100,7 +100,7 @@ function controls(c) {
         const on = c.chosen.includes(k);
         return h('button', { class: `pick ${on ? 'on' : ''}`, 'aria-pressed': on, onclick: () => set({ nutrients: on ? c.chosen.filter((x) => x !== k) : c.available.filter((x) => x === k || c.chosen.includes(x)) }) }, nutrientInfo(k).label);
       }))),
-    h('div', { class: 'ctl wide' }, tabs([['nutrients', 'Nutrients'], ['foods', 'Food groups'], ['table', 'Summary table']], d.tab, (k) => set({ tab: k }))));
+    h('div', { class: 'ctl wide dash-tabs' }, tabs([['nutrients', 'Nutrients'], ['foods', 'Food groups'], ['table', 'Summary table']], d.tab, (k) => set({ tab: k }))));
 }
 
 function kpi(value, label, extra = null) {

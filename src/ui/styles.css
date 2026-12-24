@@ -332,7 +332,8 @@ input.dash-title:hover { background: rgba(255,255,255,.08); }
 .dash-card table.compact { width: 100%; font-size: 12.5px; margin-top: 8px; }
 tr.total td { font-weight: 700; border-top: 2px solid var(--line); }
 .dash-foot { font-size: 12px; color: var(--ink-2); margin: 10px 2px; }
-body.presenting .sidebar, body.presenting .dash-controls, body.presenting .footer-bar { display: none; }
+body.presenting .sidebar, body.presenting .footer-bar, body.presenting .dash-controls > :not(.dash-tabs) { display: none; }
+/* While presenting, only the Nutrients / Food groups / Summary table tabs stay, to move between views. */
 body.presenting .shell { display: block; }
 body.presenting main { padding: 18px; }
 body.presenting .dash-title { pointer-events: none; }
