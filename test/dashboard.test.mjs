@@ -20,7 +20,7 @@ assert.deepStrictEqual([s.q1, s.q3], [300, 500]);
 assert.ok(Math.abs(s.below - 100 / 3) < 1e-9, 'share below the EAR');
 assert.strictEqual(describeValues([], 'E').n, 0);
 
-assert.deepStrictEqual(groupVariables(rows, ['E']).map((v) => v.key).filter((k) => k === 'sex' || k === 'ageMonths'), ['sex']);
+assert.deepStrictEqual(groupVariables(rows, ['E']).map((v) => v.key).filter((k) => k === 'sex' || k === 'ageMonths'), ['sex', 'ageMonths'], 'sex then age come first');
 assert.deepStrictEqual(parseCuts('48, 30 30;x'), [30, 48]);
 assert.deepStrictEqual(defaultCuts(rows, 'ageMonths'), [32, 40]);
 assert.deepStrictEqual(splitGroups(rows, 'ageMonths', [30, 48]).map((g) => g.rows.length), [1, 1, 1]);
