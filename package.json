@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node build.mjs",
     "docs": "node scripts/build-docs.mjs",
-    "test": "node test/stats.test.mjs && node test/pipeline.test.mjs && node test/recovery.test.mjs && node test/dashboard.test.mjs",
+    "test": "node test/stats.test.mjs && node test/pipeline.test.mjs && node test/recovery.test.mjs && node test/dashboard.test.mjs && node test/uploads.test.mjs",
     "recovery": "node validation/recovery.mjs"
   },
   "devDependencies": {

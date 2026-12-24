@@ -129,7 +129,7 @@ async function onFiles(list) {
     try {
       const all = await readTableFile(file);
       const sheets = all.filter((x) => x.records.length);
-      if (!sheets.length) { toast(`${file.name}: no data found.`, 'warn'); continue; }
+      if (!sheets.length) { toast(`${file.name}: no rows of data found. Put the column names in the first row, with one row per record below.`, 'warn', 8000); continue; }
       const isWorkbook = /\.xls[xm]$/i.test(file.name);
       if (all.length === 1) {
         addSheet({ fileName: file.name, sheet: isWorkbook ? all[0].name : file.name, columns: sheets[0].columns, records: sheets[0].records, workbook: isWorkbook ? sheets : null });
@@ -145,7 +145,7 @@ async function onFiles(list) {
         fileName: file.name, sheets, all,
         choice: all.map((x) => ({ name: x.name, empty: !x.records.length, use: !!x.records.length && pre.has(x.name), role: (saved.find((m) => m.sheet === x.name) || {}).role || detectLayout(x.columns, x.records, catalogue()) })),
       });
-    } catch (e) { toast(`${file.name}: ${e.message}`, 'error', 8000); }
+    } catch (e) { toast(`${file.name}: ${e.message}`, 'error', 12000); }
   }
   state.busy = null;
   if (n) { toast(`${n} table(s) read. Types and columns were detected automatically.`, 'ok'); dataChanged(); }
@@ -197,7 +197,7 @@ async function onDb(file) {
     for (const f of state.files) if (f.role === 'wide') f.mapping = suggestMapping('wide', f.columns, f.records, catalogue());
     toast(`Database loaded: ${state.db.foods.length} foods, ${state.db.recipes.length} recipes.`, 'ok');
     dataChanged();
-  } catch (e) { toast(e.message, 'error', 9000); }
+  } catch (e) { toast(`${file.name}: ${e.message}`, 'error', 12000); }
   render();
 }
 

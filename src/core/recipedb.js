@@ -5,8 +5,7 @@
 //   recipe total        = Σ ingredients
 //   grams per unit      = Σ Ing_g × Yield_factor (blank = 1) / Qty (blank = 1)
 //   per 100 g           = (total / Qty) / grams per unit × 100
-import { readXlsx } from '../io/xlsx.js';
-import { rowsToRecords, num, str, normKey, matchKey } from '../io/table.js';
+import { rowsToRecords, num, str, normKey, matchKey, checkUpload, readWorkbook } from '../io/table.js';
 import { DEFAULT_NUTRIENTS } from './nutrients.js';
 
 export const GROUP_PURCHASED = 'Purchased foods';
@@ -19,6 +18,12 @@ const SHEETS = {
   FFQ_Frequencies: 'ffqFreq', FFQ_Category_Nutrients: 'ffqCat',
 };
 
+function parseDb(text) {
+  try { return JSON.parse(text); } catch {
+    throw new Error('The database inside this file could not be read; the file may be cut off. Download it again from the Recipe DB app, or use its Excel export.');
+  }
+}
+
 /** Load a recipe DB from a File. */
 export async function loadRecipeDbFile(file) {
   const lower = file.name.toLowerCase();
@@ -26,11 +31,13 @@ export async function loadRecipeDbFile(file) {
     const text = await file.text();
     const m = text.match(/<script[^>]*id=["']app-data["'][^>]*>([\s\S]*?)<\/script>/i);
     if (!m) throw new Error('No embedded database found in this HTML file. Open it in the Recipe DB app and use "Save" so the data is stored inside the file, or export it to Excel.');
-    return normaliseDb(JSON.parse(m[1]), file.name);
+    return normaliseDb(parseDb(m[1]), file.name);
   }
-  if (lower.endsWith('.json')) return normaliseDb(JSON.parse(await file.text()), file.name);
+  if (lower.endsWith('.json')) return normaliseDb(parseDb(await file.text()), file.name);
   if (lower.endsWith('.xlsx')) {
-    const sheets = await readXlsx(await file.arrayBuffer());
+    const buf = await file.arrayBuffer();
+    checkUpload(file.name, buf);
+    const sheets = await readWorkbook(buf);
     const db = { nutrients: [] };
     for (const s of sheets) {
       const key = SHEETS[s.name];

@@ -76,8 +76,20 @@ export function methodsReport() {
   const esc = escapeXml;
   const p = [];
   p.push(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Usual intake — methods and results</title><style>${DOC_CSS}
-  body{max-width:980px;margin:32px auto;padding:0 22px} table{border-collapse:collapse;margin:8px 0;font-size:13px} td,th{border:1px solid #d9e2e0;padding:4px 8px;text-align:left} th{background:#eef7f5} .note{color:#9a5b00}.muted{color:#5b6b68}</style></head><body class="doc-body">`);
+  body{max-width:980px;margin:32px auto;padding:0 22px} table{border-collapse:collapse;margin:8px 0;font-size:13px} td,th{border:1px solid #d9e2e0;padding:4px 8px;text-align:left} th{background:#eef7f5} .note{color:#9a5b00}.muted{color:#5b6b68} h1{font-size:24px;line-height:1.3;color:#0b5f59} h3{margin:18px 0 6px} table{width:100%} td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap} @media (max-width:700px){table{display:block;overflow-x:auto}} @media print{body{margin:0;max-width:none;font-size:11.5px} table{font-size:11px} thead{display:table-header-group} tr{break-inside:avoid} h2,h3{break-after:avoid} .page-start{break-before:page}}</style></head><body class="doc-body">`);
   p.push(`<h1>Usual nutrient intake — methods and results</h1><p class="muted">Generated ${esc(new Date().toLocaleString())} by the Usual Intake Calculator ${APP_VERSION}. ${state.table.length} participants; ${state.table.filter((r) => r.Excluded === 'Yes').length} flagged as outliers by excluding methods.</p>`);
+  const stats = new Map(state.results.map((r) => [r.nutrient, summary(state.table.map((x) => x[r.nutrient]).filter(Number.isFinite))]));
+  // what a reader needs first: the answers, then anything to check
+  p.push('<h2>Usual intake</h2><table><thead><tr><th>Nutrient</th><th>Participants</th><th>Mean (SD)</th><th>Median (Q1, Q3)</th></tr></thead><tbody>');
+  for (const r of state.results) {
+    const sm = stats.get(r.nutrient);
+    p.push(`<tr><td>${esc(r.label)}</td>${!r.error && sm.n
+      ? `<td class="num">${sm.n}</td><td class="num">${fmtNum(sm.mean, 1)} (${fmtNum(sm.sd, 1)})</td><td class="num">${fmtNum(sm.median, 1)} (${fmtNum(sm.p25, 1)}, ${fmtNum(sm.p75, 1)})</td>`
+      : '<td colspan="3">not estimated</td>'}</tr>`);
+  }
+  p.push('</tbody></table>');
+  const checks = state.results.flatMap((r) => [r.error, ...(r.warnings || [])].filter(Boolean).map((w) => `<li><b>${esc(r.label)}:</b> ${esc(w)}</li>`));
+  if (checks.length) p.push(`<h2>Please check</h2><ul class="note">${checks.join('')}</ul>`);
   p.push('<h2>Analysis</h2>');
   p.push(`<p>${s.design === 'dr_ffq'
     ? `Each participant contributed one 24-hour dietary recall and a food frequency questionnaire (FFQ) converted to a daily intake. The FFQ values were used to estimate the within-person variance${s.instrumentEffect ? ', with a fixed instrument effect so that systematic FFQ–recall differences are not counted as within-person variation' : ''}; usual intakes were predicted from the 24-hour recall values.`
@@ -94,21 +106,19 @@ export function methodsReport() {
     }
     p.push('</ul>');
   }
-  p.push('<h2>Results by nutrient</h2><table><tr><th>Nutrient</th><th>Zeros % (recall days)</th><th>Model</th><th>Distribution</th><th>AIC gamma</th><th>AIC log-normal</th><th>KS D (used)</th><th>σ²b</th><th>σ²w</th><th>Mean</th><th>Median (P25, P75)</th></tr>');
+  p.push('<h2>Model details</h2><table><thead><tr><th>Nutrient</th><th>Zeros % (recall days)</th><th>Model</th><th>Distribution</th><th>AIC gamma</th><th>AIC log-normal</th><th>KS D (used)</th><th>Between-person variance</th><th>Within-person variance</th></tr></thead><tbody>');
   for (const r of state.results) {
-    const sm = summary(state.table.map((x) => x[r.nutrient]).filter(Number.isFinite));
     const m = r.metrics || {};
-    p.push(`<tr><td>${esc(r.label)}</td><td>${fmtNum(r.zeroPct, 1)}</td><td>${esc(r.error ? 'not estimated' : r.modelType)}</td><td>${r.family ? famName(r.family) : ''}</td><td>${fmtNum(m.gamma?.aic, 1)}</td><td>${fmtNum(m.lognormal?.aic, 1)}</td><td>${fmtNum(m[r.family]?.ksD, 3)}</td><td>${r.chosen ? r.chosen.sigma2b.toPrecision(3) : ''}</td><td>${r.chosen ? r.chosen.sigma2w.toPrecision(3) : ''}</td><td>${sm.n ? sm.mean.toPrecision(4) : ''}</td><td>${sm.n ? `${sm.median.toPrecision(4)} (${sm.p25.toPrecision(4)}, ${sm.p75.toPrecision(4)})` : ''}</td></tr>`);
+    p.push(`<tr><td>${esc(r.label)}</td><td class="num">${fmtNum(r.zeroPct, 1)}</td><td>${esc(r.error ? 'not estimated' : r.modelType)}</td><td>${r.family ? famName(r.family) : ''}</td><td class="num">${fmtNum(m.gamma?.aic, 1)}</td><td class="num">${fmtNum(m.lognormal?.aic, 1)}</td><td class="num">${fmtNum(m[r.family]?.ksD, 3)}</td><td class="num">${r.chosen ? r.chosen.sigma2b.toPrecision(3) : ''}</td><td class="num">${r.chosen ? r.chosen.sigma2w.toPrecision(3) : ''}</td></tr>`);
   }
-  p.push('</table>');
+  p.push('</tbody></table>');
+  p.push('<h2 class="page-start">Steps for each nutrient</h2>');
   for (const r of state.results) {
     p.push(`<h3>${esc(r.label)}</h3><ol>`);
     for (const st of r.steps) p.push(`<li><b>${esc(st.title)}.</b> ${esc(st.text)}</li>`);
     p.push('</ol>');
-    if (r.error) p.push(`<p class="note">${esc(r.error)}</p>`);
-    for (const w of r.warnings || []) p.push(`<p class="note">Note: ${esc(w)}</p>`);
   }
-  p.push(`<h1>${esc(DOC_TITLE)}</h1>`);
+  p.push(`<h1 class="page-start">${esc(DOC_TITLE)}</h1>`);
   for (const sec of SECTIONS) p.push(`<section><h2>${esc(sec.title)}</h2>${sec.html}</section>`);
   p.push('</body></html>');
   return new Blob([p.join('\n')], { type: 'text/html' });
