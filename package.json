@@ -7,7 +7,8 @@
   "scripts": {
     "build": "node build.mjs",
     "docs": "node scripts/build-docs.mjs",
-    "test": "node test/stats.test.mjs && node test/pipeline.test.mjs"
+    "test": "node test/stats.test.mjs && node test/pipeline.test.mjs && node test/recovery.test.mjs",
+    "recovery": "node validation/recovery.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.24.0"

@@ -85,3 +85,19 @@ Source layout:
 - `src/stats/gof.js`: model-comparison error metrics.
 - `src/docs/methods.js`: the methods document (used by the app and `scripts/build-docs.mjs`).
 - `src/ui`: the interface; `assets/logo.svg`: the logo.
+
+## Check on simulated data
+
+`npm run recovery` simulates 20 data sets of 400 people with a known true usual intake and compares the app's estimates with it (percent difference):
+
+| Case | Mean | SD | 10th | 50th | 90th |
+|---|---|---|---|---|---|
+| Repeated recalls, gamma, 2 days | −0.1 | −6.7 | +1.1 | +1.7 | −2.8 |
+| Repeated recalls, log-normal, 2 days | −0.4 | −3.3 | +1.3 | −0.7 | −0.5 |
+| Recall + FFQ (FFQ 30% higher), gamma | +0.3 | −8.5 | +1.2 | +2.9 | −3.1 |
+| Recall + FFQ (FFQ 30% higher), log-normal | +0.3 | −4.1 | +2.4 | +0.3 | −0.7 |
+| Episodic food, two-part, 3 days | −0.3 | −18.6 | +30.6 | +1.2 | −7.3 |
+
+For comparison, the plain average of each person's days is 16 to 29% too high at the 90th percentile in the same cases.
+
+**Limitation:** for foods eaten only on some days, the low percentiles read too high when there are few recall days (10th percentile +43% with 2 days, +31% with 3, +14% with 6, +11% with 12). The app now warns about this. Simulated data follow the model's own assumptions, so real data will differ more.

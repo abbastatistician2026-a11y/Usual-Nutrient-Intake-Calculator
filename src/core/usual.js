@@ -224,6 +224,7 @@ export function estimateNutrient(nutrient, obs, people, settings, label = nutrie
     else if (S.consumptionModel === 'auto') chosen = bb.aic <= bin.aic ? bb : bin;
     else chosen = bb;
     if (allOne) warnings.push('Each participant has only one 24-h recall, so the beta-binomial (person-to-person variation in the probability of consumption) cannot be estimated; every participant gets the observed proportion of consumption days. Repeated recalls on at least part of the sample are needed for individual probabilities.');
+    if (chosen.family === 'beta-binomial' && mean(n) < 6) warnings.push(`Participants have ${fmt(mean(n), 1)} recall days on average. For a nutrient eaten only on some days, the spread of usual intake then tends to be too narrow: the low percentiles read higher than the truth and the high ones a little lower (the mean is little affected). More recall days reduce this.`);
     const post = posteriorProbability(k, n, chosen);
     pids.forEach((p, i) => pIndex.set(p, { k: k[i], n: n[i], p: post[i] }));
     const freq = frequencyTable(k, n, chosen);
