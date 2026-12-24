@@ -5,7 +5,7 @@ import { readXlsx } from './xlsx.js';
 export function parseDelimited(text, delimiter = null) {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   if (!delimiter) {
-    const head = text.slice(0, 5000).split(/\r?\n/).slice(0, 5).join('\n');
+    const head = text.slice(0, 5000).split(/\r?\n/).slice(0, 5).join('\n').replace(/"[^"]*"/g, ''); // commas inside quotes do not count
     const cand = [',', '\t', ';', '|'];
     let best = ',', bestN = -1;
     for (const d of cand) {
@@ -119,11 +119,17 @@ export async function readTableFile(file) {
   // Excel's "Unicode text" export is UTF-16
   const [a, b] = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
   const encoding = a === 0xff && b === 0xfe ? 'utf-16le' : a === 0xfe && b === 0xff ? 'utf-16be' : 'utf-8';
-  const rows = parseDelimited(new TextDecoder(encoding).decode(buf));
+  const text = new TextDecoder(encoding).decode(buf);
+  let rows = parseDelimited(text);
+  // Excel in some countries saves with ";" between cells and "," as the decimal point
+  const firstLine = text.slice(0, 5000).split(/\r?\n/)[0].replace(/"[^"]*"/g, '');
+  if (firstLine.split(';').length > firstLine.split(',').length) rows = rows.map((r) => r.map((v) => (v !== null && /^-?\d+,\d+$/.test(v) ? v.replace(',', '.') : v)));
   return [{ name: name.replace(/\.[^.]+$/, ''), ...rowsToRecords(rows) }];
 }
 
 // ---------- value helpers ----------
+/** Drop thousands commas ("1,234", "1,23,456"). Other commas stay, so "12,5" is never read as 125. */
+const ungroup = (s) => s.replace(/\d{1,3}(?:(?:,\d{3})+|(?:,\d{2})*,\d{3})(?![\d,])/g, (m) => m.replace(/,/g, ''));
 /** Number from a cell ("1,234.5", " 12 ", "NA" → null). */
 export function num(v) {
   if (v === null || v === undefined) return null;
@@ -131,7 +137,7 @@ export function num(v) {
   if (typeof v === 'boolean') return null;
   let s = String(v).trim();
   if (s === '' || /^(na|n\/a|nan|null|none|-|—|\.)$/i.test(s)) return null;
-  s = s.replace(/,/g, '');
+  s = ungroup(s);
   const m = s.match(/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i);
   if (!m) return null;
   const n = Number(s);
@@ -142,7 +148,9 @@ export function numLenient(v) {
   const n = num(v);
   if (n !== null) return n;
   if (v === null || v === undefined) return null;
-  const m = String(v).replace(/,/g, '').match(/[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?/i);
+  const s = ungroup(String(v));
+  if (/\d,\d/.test(s)) return null;
+  const m = s.match(/[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?/i);
   return m ? Number(m[0]) : null;
 }
 export function str(v) {

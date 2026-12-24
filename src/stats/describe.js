@@ -50,15 +50,19 @@ export function kurtosis(a) {
   return b2 * Math.pow(1 - 1 / n, 2) - 3;
 }
 
+// Math.min(...x) fails on very long lists, so these walk the list instead
+export const minOf = (x) => x.reduce((a, b) => Math.min(a, b), Infinity);
+export const maxOf = (x) => x.reduce((a, b) => Math.max(a, b), -Infinity);
+
 export function summary(a) {
   const x = finite(a);
   return {
     n: x.length,
     mean: mean(x), sd: sd(x),
-    min: x.length ? Math.min(...x) : NaN,
+    min: x.length ? minOf(x) : NaN,
     p5: quantile(x, 0.05), p10: quantile(x, 0.1), p25: quantile(x, 0.25),
     median: quantile(x, 0.5), p75: quantile(x, 0.75), p90: quantile(x, 0.9), p95: quantile(x, 0.95),
-    max: x.length ? Math.max(...x) : NaN,
+    max: x.length ? maxOf(x) : NaN,
     skewness: skewness(x), kurtosis: kurtosis(x),
   };
 }
@@ -298,7 +302,7 @@ export function kde(values, nPoints = 128, from = null, to = null) {
   let lo = Math.min(s, iqr / 1.34);
   if (!(lo > 0)) lo = s || Math.abs(x[0]) || 1;
   const bw = 0.9 * lo * Math.pow(n, -0.2);
-  const a = from ?? Math.min(...x) - 3 * bw, b = to ?? Math.max(...x) + 3 * bw;
+  const a = from ?? minOf(x) - 3 * bw, b = to ?? maxOf(x) + 3 * bw;
   const out = [];
   for (let i = 0; i < nPoints; i++) {
     const t = a + ((b - a) * i) / (nPoints - 1);

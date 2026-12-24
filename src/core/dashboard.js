@@ -1,6 +1,6 @@
 // Numbers behind the dashboard: one row per participant, grouping by any participant variable,
 // summaries (mean, SD, median, Q1, Q3) and food-group summaries. No screen code here.
-import { summary, quantile, mean } from '../stats/describe.js';
+import { summary, quantile, mean, minOf, maxOf } from '../stats/describe.js';
 import { subgroupOf, prettyVar, foodGroupIntake } from './analysis.js';
 
 /** Per-participant mean over all records of one instrument ('DR' or 'FFQ'). */
@@ -52,7 +52,7 @@ function medianOf(rows, k) {
 export function defaultCuts(rows, key) {
   const v = rows.map((r) => r[key]).filter((x) => !blank(x)).map(Number).filter(Number.isFinite);
   if (!v.length) return [];
-  const lo = Math.min(...v), hi = Math.max(...v);
+  const lo = minOf(v), hi = maxOf(v);
   const cuts = [1 / 3, 2 / 3].map((p) => Math.round(quantile(v, p))).filter((c) => c > lo && c <= hi);
   return [...new Set(cuts)];
 }

@@ -13,8 +13,7 @@ import { fitLMM } from '../stats/lmm.js';
 import { fitGammaGLMM } from '../stats/gammaGlmm.js';
 import { fitBetaBinomial, fitBinomial, frequencyTable, posteriorProbability } from '../stats/betabinom.js';
 import {
-  summary, shapiroWilk, skewness, kurtosis, fitNormal, fitLognormal, fitGamma, correlation, mean, sd, finite, qqPoints,
-} from '../stats/describe.js';
+  summary, shapiroWilk, skewness, kurtosis, fitNormal, fitLognormal, fitGamma, correlation, mean, sd, finite, qqPoints, minOf } from '../stats/describe.js';
 import { digamma, trigamma } from '../stats/special.js';
 import { cholesky } from '../stats/optim.js';
 import { modelMetrics, akaikeWeights, mixturePdf } from '../stats/gof.js';
@@ -95,7 +94,7 @@ export function estimateNutrient(nutrient, obs, people, settings, label = nutrie
   } else if (zeroPct <= S.zeroThresholdPct || !S.twoPart) {
     modelType = 'one-part (zeros imputed)';
     const mp = mean(positives);
-    if (S.imputeRule === 'half_min') imputeValue = Math.min(...positives) / 2;
+    if (S.imputeRule === 'half_min') imputeValue = minOf(positives) / 2;
     else if (S.imputeRule === 'fixed') imputeValue = S.imputeFixed;
     else imputeValue = mp / S.imputeDivisor;
     const why = zeroPct <= S.zeroThresholdPct

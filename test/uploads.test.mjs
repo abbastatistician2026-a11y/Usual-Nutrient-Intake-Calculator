@@ -1,6 +1,7 @@
 // Files that cannot be read must say why in everyday words.   node test/uploads.test.mjs
 import assert from 'node:assert/strict';
-import { readTableFile } from '../src/io/table.js';
+import { readTableFile, num, numLenient } from '../src/io/table.js';
+import { summary } from '../src/stats/describe.js';
 import { loadRecipeDbFile } from '../src/core/recipedb.js';
 
 const file = (name, bytes) => new File([typeof bytes === 'string' ? bytes : new Uint8Array(bytes)], name);
@@ -23,4 +24,18 @@ const utf16 = [0xff, 0xfe, ...[...'ID\tgrams\nP1\t20\n'].flatMap((c) => [c.charC
 const [t] = await readTableFile(file('a.txt', utf16));
 assert.deepEqual(t.columns, ['ID', 'grams']);
 assert.equal(t.records[0].ID, 'P1');
+// commas: thousands are dropped, a decimal comma is never read as a bigger number
+assert.equal(num('1,234.5'), 1234.5);
+assert.equal(num('1,23,456'), 123456);
+assert.equal(num('12,5'), null);
+assert.equal(numLenient('12,5 g'), null);
+assert.equal(numLenient('1,250 g'), 1250);
+const [semi] = await readTableFile(file('s.csv', 'ID;Name;Grams\nP1;"Rice, cooked, plain, white";12,5\n'));
+assert.deepEqual(semi.columns, ['ID', 'Name', 'Grams']);
+assert.equal(semi.records[0].Grams, '12.5');
+
+// a very large file, and summaries of very long lists
+const big = 'ID,Energy_kcal\n' + Array.from({ length: 200000 }, (_, i) => `P${i},${1000 + (i % 900)}`).join('\n');
+assert.equal((await readTableFile(file('big.csv', big)))[0].records.length, 200000);
+assert.equal(summary(Array.from({ length: 300000 }, (_, i) => i)).max, 299999);
 console.log('uploads: all checks passed');
