@@ -36,6 +36,9 @@ assert.ok(Math.abs(milk.overall - 400 / 3) < 1e-9, 'a person who did not eat it 
 assert.deepStrictEqual(milk.byGroup.slice(0, 2), [100, 300]);
 assert.ok(Math.abs(f.foods.reduce((a, x) => a + x.pct, 0) - 100) < 1e-9);
 assert.ok(Math.abs(milk.consumers - 200 / 3) < 1e-9);
+// Milk eaten: 100, 300 and 0 g → median 100, Q1 50, Q3 200, SD √(70000/3) with n − 1 = 2
+assert.deepStrictEqual([milk.median, milk.q1, milk.q3], [100, 50, 200]);
+assert.ok(Math.abs(milk.sd - Math.sqrt(70000 / 3)) < 1e-9);
 
 assert.strictEqual(toCsv([['=1+1', 'a,b', -5, NaN, '-1 ≤ WHZ < 0']]), '\'=1+1,"a,b",-5,,-1 ≤ WHZ < 0');
 console.log('dashboard tests passed');

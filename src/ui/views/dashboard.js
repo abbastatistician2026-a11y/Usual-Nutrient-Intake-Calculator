@@ -153,15 +153,31 @@ function nutrientsTab(c) {
   }));
 }
 
-function foodsTab(c) {
+let foodFind = ''; // what is typed in the food-group search box
+
+/** The food-group numbers as they are on screen (also used for the CSV). */
+function foodData(c) {
   const instruments = ['DR', 'FFQ'].filter((i) => state.ingest.items.some((r) => r.instrument === i));
-  if (!instruments.length) return h('div', { class: 'dash-card' }, h('p', null, 'The food-group summary needs item-level files (one row per food eaten). Your files give nutrient totals only.'));
+  if (!instruments.length) return null;
   const instrument = c.measure === 'FFQ' && instruments.includes('FFQ') ? 'FFQ' : instruments.includes('DR') ? 'DR' : instruments[0];
   const keys = state.ingest.nutrientsPresent;
   const value = keys.includes(state.dash.foodValue) ? state.dash.foodValue : 'grams';
   const info = value === 'grams' ? nutrientInfo(GRAMS_KEY) : nutrientInfo(value);
   const groups = c.groups.slice(0, MAX_LINES);
   const { foods } = foodSummary(state.ingest.items, keys, instrument, groups, value, state.dash.splitRecipes ? 'disaggregate' : 'item');
+  return { instruments, instrument, keys, value, info, groups, foods };
+}
+
+function foodRows(c, f) {
+  const who = c.groupVar ? f.groups.map((g) => g.name) : [];
+  const head = ['Food group', 'Mean', 'SD', 'Median', 'Q1', 'Q3', 'Share %', 'Eaten by %', ...who.map((n) => `Mean: ${n}`)];
+  return [head, ...f.foods.map((x) => [x.food, x.overall, x.sd, x.median, x.q1, x.q3, x.pct, x.consumers, ...(c.groupVar ? x.byGroup : [])])];
+}
+
+function foodsTab(c) {
+  const data = foodData(c);
+  if (!data) return h('div', { class: 'dash-card' }, h('p', null, 'The food-group summary needs item-level files (one row per food eaten). Your files give nutrient totals only.'));
+  const { instruments, instrument, keys, value, info, groups, foods } = data;
   const unit = info.unit ? ` ${info.unit}` : '';
   const chooser = h('label', { class: 'ctl no-export' }, h('span', null, 'Compare food groups by'), select([['grams', 'Amount eaten (g)'], ...keys.map((k) => [k, nutrientInfo(k).label])], value, (v) => set({ foodValue: v })));
   const split = value !== 'grams' && instrument === 'DR' ? h('label', { class: 'switch no-export' }, h('input', { type: 'checkbox', checked: state.dash.splitRecipes, onchange: (e) => set({ splitRecipes: e.target.checked }) }), 'Split recipes into their ingredients') : null;
@@ -174,9 +190,15 @@ function foodsTab(c) {
       c.groupVar ? h('section', { class: 'dash-card' }, h('h2', null, `Top food groups by ${soft(c.groupVar.label)}`), h('p', { class: 'muted small' }, `${info.label}, mean per person per day`),
         groupedBarChart(top.slice(0, 5).map((f) => (f.food.length > 16 ? `${f.food.slice(0, 15)}…` : f.food)), groups.map((g, i) => ({ name: g.name, color: COLORS[i % COLORS.length], values: top.slice(0, 5).map((f) => (Number.isFinite(f.byGroup[i]) ? f.byGroup[i] : 0)) })), { yLabel: info.unit })) : null),
     h('section', { class: 'dash-card' }, h('h2', null, 'Food group table'),
+      h('input', { type: 'search', id: 'food-find', class: 'food-find no-export', placeholder: 'Find a food group…', 'aria-label': 'Find a food group', value: foodFind, oninput: (e) => { foodFind = e.target.value; filterFoods(e.target.closest('section')); } }),
       h('div', { class: 'table-wrap' }, h('table', { class: 'data' },
-        h('thead', null, h('tr', null, h('th', null, 'Food group'), h('th', { class: 'num' }, `Mean${unit}`), h('th', { class: 'num' }, 'Share %'), h('th', { class: 'num' }, 'Eaten by %'), c.groupVar ? groups.map((g) => h('th', { class: 'num' }, g.name)) : null)),
-        h('tbody', null, foods.map((f) => h('tr', null, h('td', null, f.food), h('td', { class: 'num' }, num(f.overall)), h('td', { class: 'num' }, num(f.pct, 1)), h('td', { class: 'num' }, num(f.consumers, 0)), c.groupVar ? f.byGroup.map((v) => h('td', { class: 'num' }, num(v))) : null)))))));
+        h('thead', null, h('tr', null, h('th', null, 'Food group'), h('th', { class: 'num' }, `Mean ± SD${unit}`), h('th', { class: 'num' }, 'Median (Q1, Q3)'), h('th', { class: 'num' }, 'Share %'), h('th', { class: 'num' }, 'Eaten by %'), c.groupVar ? groups.map((g) => h('th', { class: 'num' }, g.name)) : null)),
+        h('tbody', null, foods.map((f) => h('tr', null, h('td', null, f.food), h('td', { class: 'num' }, Number.isFinite(f.sd) ? `${num(f.overall)} ± ${num(f.sd)}` : num(f.overall)), h('td', { class: 'num' }, `${num(f.median)} (${num(f.q1)}, ${num(f.q3)})`), h('td', { class: 'num' }, num(f.pct, 1)), h('td', { class: 'num' }, num(f.consumers, 0)), c.groupVar ? f.byGroup.map((v) => h('td', { class: 'num' }, num(v))) : null)))))));
+}
+
+function filterFoods(section) {
+  const q = foodFind.trim().toLowerCase();
+  section.querySelectorAll('tbody tr').forEach((tr) => { tr.hidden = !!q && !tr.firstChild.textContent.toLowerCase().includes(q); });
 }
 
 function summaryLines(c) {
@@ -201,15 +223,17 @@ function tableTab(c) {
 }
 
 function saveCsv(c) {
-  const [head, ...lines] = summaryLines(c);
+  const food = state.dash.tab === 'foods' ? foodData(c) : null;
+  const [head, ...lines] = food ? foodRows(c, food) : summaryLines(c);
   const round = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 10000) / 10000 : v);
-  download(new Blob([`\ufeff${toCsv([head, ...lines.map((l) => l.map(round))])}`], { type: 'text/csv' }), 'nutrient_summary.csv');
+  download(new Blob([`\ufeff${toCsv([head, ...lines.map((l) => l.map(round))])}`], { type: 'text/csv' }), food ? 'food_group_summary.csv' : 'nutrient_summary.csv');
 }
 
 /** A single HTML file of what is on screen: summaries and charts only, no participant rows. */
 function savePage(c) {
   const copy = document.getElementById('dash').cloneNode(true);
   copy.querySelectorAll('.no-export, .chart-tip').forEach((n) => n.remove());
+  copy.querySelectorAll('tr[hidden]').forEach((n) => n.removeAttribute('hidden')); // the saved page has no search box
   const title = state.dash.title;
   const input = copy.querySelector('.dash-title');
   if (input) { const t = document.createElement('h1'); t.className = 'dash-title'; t.textContent = title; input.replaceWith(t); }

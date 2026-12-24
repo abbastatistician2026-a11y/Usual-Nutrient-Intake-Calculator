@@ -98,7 +98,8 @@ export function foodSummary(items, keys, instrument, groups, value = 'grams', mo
   const foods = res.groups.map((food) => {
     const rs = res.perPerson.filter((p) => p.group === food && who.has(p.pid));
     const avg = (list) => (list.length ? mean(list.map((p) => p[value] || 0)) : NaN);
-    return { food, overall: avg(rs), n: rs.length, consumers: rs.length ? (100 * rs.filter((p) => p.grams > 0 || keys.some((k) => p[k] > 0)).length) / rs.length : 0, byGroup: groups.map((_, i) => avg(rs.filter((p) => who.get(p.pid) === i))) };
+    const s = summary(rs.map((p) => p[value] || 0)); // people who did not eat the food count as zero
+    return { food, overall: avg(rs), sd: s.sd, median: s.median, q1: s.p25, q3: s.p75, n: rs.length, consumers: rs.length ? (100 * rs.filter((p) => p.grams > 0 || keys.some((k) => p[k] > 0)).length) / rs.length : 0, byGroup: groups.map((_, i) => avg(rs.filter((p) => who.get(p.pid) === i))) };
   }).filter((f) => f.overall > 0).sort((a, b) => b.overall - a.overall);
   const total = foods.reduce((s, f) => s + f.overall, 0);
   for (const f of foods) f.pct = total > 0 ? (100 * f.overall) / total : 0;
