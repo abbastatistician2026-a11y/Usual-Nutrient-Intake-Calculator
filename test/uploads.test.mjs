@@ -38,4 +38,9 @@ assert.equal(semi.records[0].Grams, '12.5');
 const big = 'ID,Energy_kcal\n' + Array.from({ length: 200000 }, (_, i) => `P${i},${1000 + (i % 900)}`).join('\n');
 assert.equal((await readTableFile(file('big.csv', big)))[0].records.length, 200000);
 assert.equal(summary(Array.from({ length: 300000 }, (_, i) => i)).max, 299999);
+// a participant file without weight, height or nutrients is recognised as participant information
+const { detectLayout } = await import('../src/core/ingest.js');
+const { DEFAULT_NUTRIENTS } = await import('../src/core/nutrients.js');
+const who = [{ Participant_ID: 'P1', Sex: 'F', Age_Months: '30', District: 'Eluru' }];
+assert.equal(detectLayout(Object.keys(who[0]), who, DEFAULT_NUTRIENTS), 'anthro');
 console.log('uploads: all checks passed');

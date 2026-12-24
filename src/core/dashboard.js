@@ -67,7 +67,10 @@ export function splitGroups(rows, variable, cuts = []) {
   const sg = { variable, cuts: cuts.length ? cuts : null, bySex: false };
   const map = new Map();
   for (const r of rows) {
-    const name = subgroupOf(r, sg) || 'Unknown';
+    let name = subgroupOf(r, sg) || 'Unknown';
+    // The heading already says what the groups are, so "District: Eluru" reads as "Eluru".
+    const head = `${prettyVar(variable)}: `;
+    if (name.startsWith(head)) name = name.slice(head.length);
     if (!map.has(name)) map.set(name, { name, rows: [], at: cuts.length ? Number(r[variable]) : null });
     map.get(name).rows.push(r);
   }

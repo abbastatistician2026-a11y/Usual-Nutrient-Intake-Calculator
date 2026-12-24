@@ -259,7 +259,8 @@ export function groupedBarChart(categories, series, { title = '', xLabel = '', y
 /** Horizontal bars (one series), in the given order. */
 export function horizontalBarChart(items, { title = '', valueLabel = '', unit = '', color = COLORS[0], note = '' } = {}) {
   if (!items.length) return notEnough();
-  const rowH = 26, left = 200, width = 640;
+  const narrow = globalThis.innerWidth < 600; // phones: a narrower drawing keeps the words readable
+  const rowH = 26, left = narrow ? 150 : 200, width = narrow ? 390 : 640, cut = narrow ? 22 : 30;
   const top = title ? 40 : 12;
   const height = top + items.length * rowH + 14;
   const max = Math.max(1e-9, ...items.map((i) => i.value || 0));
@@ -270,7 +271,7 @@ export function horizontalBarChart(items, { title = '', valueLabel = '', unit = 
   const scale = (v) => ((width - left - 80) * v) / max;
   items.forEach((it, i) => {
     const y = top + i * rowH;
-    svg.appendChild(txt(left - 10, y + 16, it.label.length > 30 ? `${it.label.slice(0, 29)}…` : it.label, { anchor: 'end', fill: INK, size: 12 }));
+    svg.appendChild(txt(left - 10, y + 16, it.label.length > cut ? `${it.label.slice(0, cut - 1)}…` : it.label, { anchor: 'end', fill: INK, size: 12 }));
     const w = Math.max(2, scale(it.value || 0));
     const bar = h('svg:rect', { x: left, y: y + 4, width: w, height: rowH - 9, rx: 4, fill: it.color || color });
     bar.addEventListener('mousemove', (e) => showTip(tip, svg, e, `<b>${esc(it.label)}</b><br>${esc(valueLabel)}: ${tickLabel(it.value || 0)}${unit}`));

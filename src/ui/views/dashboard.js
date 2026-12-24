@@ -146,7 +146,7 @@ function nutrientsTab(c) {
         h('tbody', null, by.map(({ g, s }) => h('tr', null,
           h('td', null, h('span', { class: 'swatch', style: { background: colour(g) } }), g.name),
           h('td', { class: 'num' }, String(s.n)),
-          h('td', { class: 'num' }, `${num(s.mean)} ± ${num(s.sd)}`),
+          h('td', { class: 'num' }, s.n === 1 ? num(s.mean) : `${num(s.mean)} ± ${num(s.sd)}`),
           h('td', { class: 'num' }, `${num(s.median)} (${num(s.q1)}, ${num(s.q3)})`),
           all.below !== null ? h('td', { class: 'num' }, s.below === null ? '–' : num(s.below, 1)) : null)))) : null,
       c.groups.length > MAX_LINES ? h('p', { class: 'muted small' }, `Curves are drawn for the ${MAX_LINES} largest groups.`) : null);
