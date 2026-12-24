@@ -40,6 +40,15 @@ An offline, single-file application for estimating **usual (long-term) nutrient 
 
 Click **Load demo data** to try the whole flow with simulated data.
 
+## Dashboard
+
+**Dashboard** (step 7) is one screen for showing the results. It works as soon as the data are loaded (24-h recall and FFQ values) and adds **usual intake** once the models are approved.
+
+- Cards for the chosen nutrients: mean ± SD, median (Q1, Q3), density curves, and a table by group.
+- **Group by** sex, age (your own cut points) or any participant column; **Show only** one category.
+- **Food groups** tab: amount or any nutrient from each food group, by group; recipes can be split into ingredients.
+- **Present** (full screen), **Download page** (one HTML file with summaries and charts, no participant rows), CSV, Print / PDF.
+
 ## Statistical methods document
 
 `docs/Statistical_Methods.pdf` (and `.html`) briefly explains every method with its formulae. The same text is in the app under **Methods & help**. Rebuild with `npm run docs`.

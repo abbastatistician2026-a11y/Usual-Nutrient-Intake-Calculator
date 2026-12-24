@@ -35,6 +35,7 @@ export const state = {
   postLog: [],
   reports: [],
   summarySet: null,
+  dash: { title: 'Nutrient intake dashboard', tab: 'nutrients', measure: 'usual', group: 'sex', cuts: {}, onlyVar: '', onlyValue: '', nutrients: null, foodValue: 'grams', splitRecipes: false, dropOutliers: false },
   fg: { grouping: null, scheme: defaultScheme(), disc: { key: GRAMS_KEY, groups: null, ci: true }, recipeMode: 'keep', ffqMap: null, selected: null, nutrients: null, results: null, stale: false, target: 80, view: null },
   exportOpts: { details: false, drPerDay: false, plotNutrients: [], plotKinds: { compare: true, assumptions: false, usual: true }, modelSheet: false },
   ffqCatMap: {}, // FFQ category in the data (letters-only key) → nutrient-database category chosen by the user
@@ -111,6 +112,7 @@ function persisted() {
     options: state.options, settings: state.settings, additions: state.additions, methods: state.methods,
     subgroups: state.subgroups, ear: state.ear, library: state.library,
     ffqCatMap: state.ffqCatMap,
+    dash: { ...state.dash, onlyVar: '', onlyValue: '' }, // settings only: no value taken from the data
     fg: { recipeMode: state.fg.recipeMode, target: state.fg.target, grouping: state.fg.grouping, scheme: state.fg.scheme },
     exportOpts: { ...state.exportOpts, plotNutrients: [] },
   };
@@ -134,6 +136,7 @@ export function projectJson() {
 export function applyProject(p) {
   if (p.options) state.options = { ...state.options, ...p.options };
   if (p.ffqCatMap) state.ffqCatMap = { ...p.ffqCatMap };
+  if (p.dash) state.dash = { ...state.dash, ...p.dash };
   if (p.settings) state.settings = { ...DEFAULT_SETTINGS, ...p.settings };
   if (p.additions) state.additions = p.additions;
   if (p.methods) state.methods = p.methods;
