@@ -214,7 +214,7 @@ export function loadDemo() {
   state.dbIndex = buildDbIndex(state.db);
   state.files = [];
   const demo = makeDemo({});
-  for (const t of [demo.dr, demo.ffq, demo.anthro]) addSheet({ fileName: `${t.name}.xlsx`, sheet: `${t.name}.xlsx`, columns: t.columns, records: t.records });
+  for (const t of [demo.dr, demo.ffq, demo.anthro]) addSheet({ fileName: `${t.name}.xlsx`, sheet: `${t.name}.xlsx`, columns: t.columns, records: t.records }).demo = true; // the demo goes straight on: no pop-ups to answer first
   state.settings.design = 'dr_ffq';
   dataChanged();
   toast('Demo data loaded: 160 simulated children with one 24-h recall, an FFQ and anthropometry.', 'ok', 6000);
@@ -270,10 +270,10 @@ export function autoProcess() {
     // show the 24-h recall row selection (meals only …) once for every new set of recall files, before anything else
     const drFiles = state.files.filter((f) => f.role === 'dr_items' && f.mapping);
     const drSig = drFiles.length ? drFiles.map((f) => f.id).join('|') : null;
-    if (drSig && drSig !== state.drFilterSig) { state.drFilterSig = drSig; state.drFilterOpen = true; }
+    if (drSig && drSig !== state.drFilterSig) { state.drFilterSig = drSig; state.drFilterOpen = !drFiles.every((f) => f.demo); }
     const ffqFiles = state.files.filter((f) => f.role === 'ffq_items');
     const sig = ffqFiles.length && state.dbIndex ? `${ffqFiles.map((f) => `${f.id}:${f.mapping.catCol}:${f.mapping.nameCol}:${f.mapping.qnoCol}`).join('|')}#${state.db.foods.length}/${(state.db.ffqCat || []).length}` : null;
-    if (sig && sig !== state.ffqMatchSig) { state.ffqMatchSig = sig; state.ffqMatchOpen = true; }
+    if (sig && sig !== state.ffqMatchSig) { state.ffqMatchSig = sig; state.ffqMatchOpen = !ffqFiles.every((f) => f.demo); }
     const prev = state.selectedNutrients;
     state.selectedNutrients = new Set(ing.nutrientsPresent.filter((k) => !prev || prev.has(k) || !prev.size));
     if (!state.selectedNutrients.size) state.selectedNutrients = new Set(ing.nutrientsPresent);
