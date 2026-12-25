@@ -48,6 +48,8 @@ export function buildSixSheets(ctx) {
     const pc = personCols(people, pids), ac = anthroCols(people, pids);
     const flagMethods = methods.filter((m) => m.enabled);
     const columns = [...pc.map((c) => c[0]), ...ac.map((c) => c[0]), ...nutrients.map(nl)];
+    const energyCols = table.some((r) => Number.isFinite(r['Energy|gap']));
+    if (energyCols) columns.push('Energy required (kcal/day)', 'Energy gap (kcal/day) = required − usual intake');
     if (options.details) for (const n of nutrients) columns.push(`${n.label} — observed 24-h recall`, `${n.label} — P(consumption)`);
     columns.push('Outlier (any excluding method)');
     for (const m of flagMethods) columns.push(`Flag: ${m.name}`);
@@ -55,6 +57,7 @@ export function buildSixSheets(ctx) {
     const rows = pids.map((pid) => {
       const r = byPid.get(pid);
       const out = [...pc.map((c) => c[1](pid)), ...ac.map((c) => c[1](pid)), ...nutrients.map((n) => r[n.key] ?? null)];
+      if (energyCols) out.push(round(r['Energy|required'], 4), round(r['Energy|gap'], 4));
       if (options.details) for (const n of nutrients) out.push(r[`${n.key} | observed DR`] ?? null, r[`${n.key} | P(consumption)`] ?? null);
       out.push(r.Excluded === 'Yes' ? 'Outlier' : 'OK');
       for (const m of flagMethods) out.push(r[`Flag: ${m.name}`] ?? null);

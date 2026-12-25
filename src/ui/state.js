@@ -1,7 +1,7 @@
 // Application state shared by all views.
 import { defaultScheme, GRAMS_KEY } from '../core/harmonise.js';
 import { DEFAULT_SETTINGS } from '../core/usual.js';
-import { defaultAdditions, defaultSubgroups, participantTable, applyAdditions, applyOutliers } from '../core/analysis.js';
+import { defaultAdditions, defaultSubgroups, participantTable, applyAdditions, applyOutliers, addEnergyGap, ENERGY_PER_KG } from '../core/analysis.js';
 import { defaultMethods } from '../core/outliers.js';
 import { DEFAULT_NUTRIENTS, nutrientLabel, isEnergyKey } from '../core/nutrients.js';
 
@@ -35,6 +35,9 @@ export const state = {
   postLog: [],
   reports: [],
   summarySet: null,
+  energy: { perKg: ENERGY_PER_KG }, // energy requirement, kcal per kg body weight per day
+  dashes: [], // saved dashboards; the one on screen is state.dash (dashes[dashAt])
+  dashAt: 0,
   dash: { title: 'Nutrient intake dashboard', tab: 'nutrients', measure: 'usual', group: 'sex', cuts: {}, onlyVar: '', onlyValue: '', nutrients: null, foodValue: 'grams', splitRecipes: false, dropOutliers: false },
   fg: { grouping: null, scheme: defaultScheme(), disc: { key: GRAMS_KEY, groups: null, ci: true }, recipeMode: 'keep', ffqMap: null, selected: null, nutrients: null, results: null, stale: false, target: 80, view: null },
   exportOpts: { details: false, drPerDay: false, plotNutrients: [], plotKinds: { compare: true, assumptions: false, usual: true }, modelSheet: false },
@@ -74,6 +77,7 @@ export function catalogue() {
 }
 
 export function nutrientInfo(key) {
+  if (key === 'Energy|gap') return { key, unit: 'kcal', label: 'Energy gap (kcal)' };
   if (key === GRAMS_KEY) return { key, unit: 'g', label: 'Food amount (g)' };
   const n = catalogue().find((c) => c.key === key) || { key, unit: '' };
   return { key, unit: n.unit, label: nutrientLabel(key, n.unit) };
@@ -88,12 +92,18 @@ export function analysedNutrients() {
   return (state.results || []).filter((r) => !r.error).map((r) => nutrientInfo(r.nutrient));
 }
 
+/** The energy column in kcal, or '' when the data has none. */
+export function kcalKey(keys) {
+  return keys.find((k) => k === 'Energy.Kcal') || keys.find((k) => isEnergyKey(k) && !/kj/i.test(k)) || '';
+}
+
 /** Rebuild participant table, additions and outlier flags from current results. */
 export function recomputePost() {
   if (!state.results || !state.ingest) { state.table = null; return; }
   const rows = participantTable(state.results, state.ingest.people);
   const keys = analysedNutrients().map((n) => n.key);
   state.postLog = applyAdditions(rows, state.additions, keys);
+  addEnergyGap(rows, kcalKey(keys), state.energy.perKg);
   state.reports = applyOutliers(rows, state.methods, keys);
   state.table = rows;
 }
@@ -112,7 +122,10 @@ function persisted() {
     options: state.options, settings: state.settings, additions: state.additions, methods: state.methods,
     subgroups: state.subgroups, ear: state.ear, library: state.library,
     ffqCatMap: state.ffqCatMap,
+    energy: state.energy,
     dash: { ...state.dash, onlyVar: '', onlyValue: '' }, // settings only: no value taken from the data
+    dashes: state.dashes.map((x) => ({ ...(x === state.dash ? state.dash : x), onlyVar: '', onlyValue: '' })),
+    dashAt: state.dashAt,
     fg: { recipeMode: state.fg.recipeMode, target: state.fg.target, grouping: state.fg.grouping, scheme: state.fg.scheme },
     exportOpts: { ...state.exportOpts, plotNutrients: [] },
   };
@@ -136,7 +149,13 @@ export function projectJson() {
 export function applyProject(p) {
   if (p.options) state.options = { ...state.options, ...p.options };
   if (p.ffqCatMap) state.ffqCatMap = { ...p.ffqCatMap };
-  if (p.dash) state.dash = { ...state.dash, ...p.dash };
+  if (p.dash) { state.dash = { ...state.dash, ...p.dash }; state.dashes = []; state.dashAt = 0; }
+  if (p.dashes?.length) {
+    state.dashes = p.dashes.map((x) => ({ ...state.dash, ...x }));
+    state.dashAt = Math.min(Math.max(0, p.dashAt || 0), state.dashes.length - 1);
+    state.dash = state.dashes[state.dashAt];
+  }
+  if (Number(p.energy?.perKg) > 0) state.energy = { perKg: Number(p.energy.perKg) };
   if (p.settings) state.settings = { ...DEFAULT_SETTINGS, ...p.settings };
   if (p.additions) state.additions = p.additions;
   if (p.methods) state.methods = p.methods;

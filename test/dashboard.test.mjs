@@ -1,5 +1,6 @@
 // The dashboard's numbers, checked against hand-worked values.
 import assert from 'assert';
+import { addEnergyGap, GAP_KEY } from '../src/core/analysis.js';
 import { observedRows, groupVariables, defaultCuts, parseCuts, splitGroups, describeValues, foodSummary, toCsv } from '../src/core/dashboard.js';
 
 const people = new Map([['a', { sex: 'Female', ageMonths: 24, WHZ: -2 }], ['b', { sex: 'Male', ageMonths: 36 }], ['c', { ageMonths: 48 }]]);
@@ -41,4 +42,9 @@ assert.deepStrictEqual([milk.median, milk.q1, milk.q3], [100, 50, 200]);
 assert.ok(Math.abs(milk.sd - Math.sqrt(70000 / 3)) < 1e-9);
 
 assert.strictEqual(toCsv([['=1+1', 'a,b', -5, NaN, '-1 ≤ WHZ < 0']]), '\'=1+1,"a,b",-5,,-1 ≤ WHZ < 0');
+// Energy gap = 83 kcal × weight − intake; blank without weight or energy.
+const gapRows = addEnergyGap([{ weightKg: 12, E: 700 }, { weightKg: 10, E: 900 }, { E: 500 }, { weightKg: 11, E: null }], 'E');
+assert.deepStrictEqual(gapRows.map((r) => r[GAP_KEY]), [296, -70, null, null]);
+assert.strictEqual(addEnergyGap([{ weightKg: 10, E: 700 }], 'E', 90)[0][GAP_KEY], 200);
+assert.strictEqual(addEnergyGap([{ weightKg: 10 }], '')[0][GAP_KEY], null, 'no energy column, no gap');
 console.log('dashboard tests passed');

@@ -1,7 +1,8 @@
 // Dashboard — one screen to present the results: nutrient cards with mean ± SD, median (Q1, Q3) and
 // density curves, food-group summary and a summary table, split by any participant variable.
 import { h, clear, select, fmtNum, download, toast } from '../dom.js';
-import { state, render, go, nutrientInfo, saveLocal, catalogue } from '../state.js';
+import { state, render, go, nutrientInfo, saveLocal, catalogue, recomputePost, kcalKey } from '../state.js';
+import { addEnergyGap, GAP_KEY, REQ_KEY } from '../../core/analysis.js';
 import { page, empty, seg, tabs } from '../layout.js';
 import { densityChart, horizontalBarChart, groupedBarChart, COLORS } from '../charts.js';
 import { observedRows, groupVariables, defaultCuts, parseCuts, splitGroups, describeValues, foodSummary, toCsv } from '../../core/dashboard.js';
@@ -31,8 +32,9 @@ function collect() {
   const keys = state.ingest.nutrientsPresent;
   let rows;
   if (measure === 'usual') rows = d.dropOutliers ? state.table.filter((r) => r.Excluded !== 'Yes') : state.table;
-  else rows = observedRows(state.ingest.observations, state.ingest.people, measure, keys);
-  const available = keys.filter((k) => rows.some((r) => Number.isFinite(r[k])));
+  else rows = addEnergyGap(observedRows(state.ingest.observations, state.ingest.people, measure, keys), kcalKey(keys), state.energy.perKg);
+  // The energy gap is offered next to the nutrients, but only shown when it is picked.
+  const available = [...keys, GAP_KEY].filter((k) => rows.some((r) => Number.isFinite(r[k])));
   const vars = groupVariables(rows, catalogue().map((n) => n.key));
   const groupVar = vars.find((v) => v.key === d.group) || null;
   const cuts = groupVar?.numeric ? (parseCuts(d.cuts[groupVar.key]).length ? parseCuts(d.cuts[groupVar.key]) : defaultCuts(rows, groupVar.key)) : [];
@@ -57,11 +59,43 @@ function subtitle(c) {
 
 const set = (patch) => { Object.assign(state.dash, patch); saveLocal(); render(); };
 
+/** The dashboards made so far; the one on screen is state.dash. */
+function dashboards() {
+  if (!state.dashes.length) { state.dashes = [state.dash]; state.dashAt = 0; }
+  state.dash = state.dashes[state.dashAt] || state.dashes[0];
+  return state.dashes;
+}
+
+function showDash(i) { state.dashAt = i; state.dash = state.dashes[i]; saveLocal(); render(); }
+
+function addDash() {
+  const names = new Set(state.dashes.map((x) => x.title));
+  let n = state.dashes.length + 1;
+  while (names.has(`Dashboard ${n}`)) n += 1;
+  state.dashes.push({ ...state.dash, title: `Dashboard ${n}`, cuts: { ...state.dash.cuts } });
+  showDash(state.dashes.length - 1);
+  toast(`Dashboard ${n} added as a copy of the last one. Change what it shows, and type over its title to rename it.`, 'ok', 6000);
+}
+
+function removeDash() {
+  if (!window.confirm(`Remove “${state.dash.title}”? Your data is not touched.`)) return;
+  state.dashes.splice(state.dashAt, 1);
+  showDash(Math.max(0, state.dashAt - 1));
+}
+
+function dashBar(list) {
+  return h('nav', { class: 'dash-bar', 'aria-label': 'Your dashboards' },
+    list.map((x, i) => h('button', { class: `dash-pick ${i === state.dashAt ? 'on' : ''}`, 'aria-current': i === state.dashAt ? 'page' : null, onclick: () => showDash(i) }, x.title)),
+    h('button', { class: 'dash-pick add', onclick: addDash }, '+ New dashboard'),
+    list.length > 1 ? h('button', { class: 'dash-pick drop', onclick: removeDash }, 'Remove this one') : null);
+}
+
 export function viewDashboard() {
   if (!state.ingest) {
     return page({ eyebrow: 'Dashboard', title: 'Dashboard' }, empty('▦', 'Load your 24-h recall, FFQ and recipe–nutrient files first.', h('button', { class: 'btn primary', onclick: () => go('data') }, '← Load data')));
   }
   if (!measures().length) return page({ eyebrow: 'Dashboard', title: 'Dashboard' }, empty('▦', 'No 24-h recall or FFQ values were found in the files.'));
+  const list = dashboards();
   const c = collect();
   const d = state.dash;
   const body = d.tab === 'foods' ? foodsTab(c) : d.tab === 'table' ? tableTab(c) : nutrientsTab(c);
@@ -79,7 +113,7 @@ export function viewDashboard() {
     kpis(c),
     body,
     h('p', { class: 'dash-foot' }, footnote(c)));
-  return h('div', { class: 'page dash-page' }, dash);
+  return h('div', { class: 'page dash-page' }, dashBar(list), dash);
 }
 
 function footnote(c) {
@@ -95,6 +129,7 @@ function controls(c) {
     c.groupVar?.numeric ? h('label', { class: 'ctl' }, h('span', null, 'Cut points (e.g. 30, 48)'), h('input', { type: 'text', id: 'dash-cuts', value: c.cuts.join(', '), onchange: (e) => set({ cuts: { ...d.cuts, [c.groupVar.key]: e.target.value } }) })) : null,
     h('label', { class: 'ctl' }, h('span', null, 'Show only'), select([['', 'Everybody'], ...c.vars.filter((v) => !v.numeric).flatMap((v) => v.levels.map((l) => [`${v.key}\u0001${l}`, `${v.label}: ${l}`]))], c.only && d.onlyValue ? `${c.only.key}\u0001${d.onlyValue}` : '', (v) => { const [onlyVar, onlyValue] = v.split('\u0001'); set({ onlyVar: onlyVar || '', onlyValue: onlyValue || '' }); })),
     c.measure === 'usual' ? h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: d.dropOutliers, onchange: (e) => set({ dropOutliers: e.target.checked }) }), `Leave out flagged outliers (${state.table.filter((r) => r.Excluded === 'Yes').length} of ${state.table.length})`) : null,
+    c.chosen.includes(GAP_KEY) ? h('label', { class: 'ctl' }, h('span', null, 'Energy required (kcal per kg per day)'), h('input', { type: 'number', id: 'dash-perkg', min: '1', step: '1', value: state.energy.perKg, onchange: (e) => { const v = Number(e.target.value); if (v > 0) { state.energy.perKg = v; recomputePost(); saveLocal(); } render(); } })) : null,
     h('div', { class: 'ctl wide' }, h('span', null, 'Nutrients'),
       h('div', { class: 'chips' }, c.available.map((k) => {
         const on = c.chosen.includes(k);
@@ -133,13 +168,16 @@ function nutrientsTab(c) {
     const ear = state.ear?.[k]?.ear;
     const all = describeValues(c.rows, k, ear);
     const by = c.groups.map((g) => ({ g, s: describeValues(g.rows, k, ear) }));
+    const gap = k === GAP_KEY && all.n ? { need: describeValues(c.rows.filter((r) => Number.isFinite(r[GAP_KEY])), REQ_KEY).mean, short: (100 * all.values.filter((v) => v > 0).length) / all.n } : null;
     const enough = lines.filter((g) => describeValues(g.rows, k).n >= 3);
     return h('section', { class: 'dash-card' },
       h('h2', null, info.label),
       h('div', { class: 'big' },
         h('div', null, h('b', null, `${num(all.mean)} ± ${num(all.sd)}`), h('span', null, 'mean ± SD')),
         h('div', null, h('b', null, num(all.median)), h('span', null, `median (Q1 ${num(all.q1)}, Q3 ${num(all.q3)})`)),
-        all.below !== null ? h('div', null, h('b', null, `${num(all.below, 1)}%`), h('span', null, `below EAR ${ear}`)) : null),
+        all.below !== null ? h('div', null, h('b', null, `${num(all.below, 1)}%`), h('span', null, `below EAR ${ear}`)) : null,
+        gap ? h('div', null, h('b', null, `${num(gap.short, 1)}%`), h('span', null, 'eat less than required')) : null),
+      gap ? h('p', { class: 'muted small' }, `Gap = energy required (${state.energy.perKg} kcal × weight in kg; mean ${num(gap.need, 0)} kcal) − intake. Above 0 means short of energy. Breast milk counts only if you added it under Adjustments.`) : null,
       enough.length ? densityChart(enough.map((g) => ({ name: g.name, values: describeValues(g.rows, k).values, color: colour(g) })), { xLabel: info.unit || info.label, note: '' }) : h('p', { class: 'muted small' }, 'At least 3 values are needed for a density curve.'),
       c.groupVar ? h('table', { class: 'data compact' },
         h('thead', null, h('tr', null, ['Group', 'n', 'Mean ± SD', 'Median (Q1, Q3)', all.below !== null ? '% below EAR' : null].filter(Boolean).map((t, i) => h('th', { class: i ? 'num' : '' }, t)))),

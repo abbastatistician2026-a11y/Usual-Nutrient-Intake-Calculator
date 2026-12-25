@@ -15,7 +15,7 @@ import { page, card, callout, empty } from '../layout.js';
 import { APP_VERSION } from './help.js';
 
 const SHEETS = [
-  ['Usual_Intake', 'Usual intake per participant', 'Participant ID, age, sex and anthropometry first, then the usual intake of every nutrient, an "Outlier" column and one flag column per method.'],
+  ['Usual_Intake', 'Usual intake per participant', 'Participant ID, age, sex and anthropometry first, then the usual intake of every nutrient, energy required and energy gap (when weight and energy are known), an "Outlier" column and one flag column per method.'],
   ['FoodGroup_Usual_Intake', 'Food-group usual intake', 'Usual intake from each selected food group (IFCT / FFQ groups), one row per participant.'],
   ['DR_Items_Nutrients', '24-h recall — items', 'The recall data exactly as imported, plus the matched food, food group, grams used and the nutrients of every item.'],
   ['DR_Per_Participant', '24-h recall — per participant', 'Nutrient totals per participant (mean of recall days, or one row per day).'],
@@ -96,6 +96,11 @@ export function methodsReport() {
     : `Participants contributed one or more 24-hour recalls; all recall days were used.${s.sequenceEffect ? ' A fixed effect for first vs later recalls was included, with the first recall as reference.' : ''}`}</p>`);
   p.push(`<p>For each nutrient a gamma generalised linear mixed model (log link, ${s.nAGQ === 1 ? 'Laplace approximation' : `adaptive Gauss–Hermite quadrature with ${s.nAGQ} nodes`}), a log-normal linear mixed model and, for reference, a normal linear mixed model were fitted with a random person effect. They were compared by AIC on the original scale and by goodness-of-fit metrics of the implied single-day distribution (Kolmogorov–Smirnov, Anderson–Darling, Cramér–von Mises, percentile error). ${s.distribution === 'auto' ? 'The skewed model with the lower AIC was used unless changed by the analyst' : `The ${s.distribution} model was used`}${Object.keys(s.distributionOverrides || {}).length ? ` (analyst choices: ${Object.entries(s.distributionOverrides).map(([k, v]) => `${esc(nutrientInfo(k).label)} ${v}`).join(', ')})` : ''}. Person deviations were shrunk with ${s.shrinkage === 'nrc' ? 'the NRC/ISU factor √(σ²b/(σ²b + σ²w/n))' : 'the BLUP factor σ²b/(σ²b + σ²w/n)'} and back-transformed.</p>`);
   p.push(`<p>Zeros were counted on 24-hour recall days. Nutrients with ${s.zeroThresholdPct}% zeros or fewer had zeros replaced by ${s.imputeRule === 'half_min' ? 'half the smallest positive value' : s.imputeRule === 'fixed' ? `the value ${s.imputeFixed}` : `the mean of positive values ÷ ${Number(s.imputeDivisor).toLocaleString()}`}. ${s.twoPart ? `Above ${s.zeroThresholdPct}%, the two-part mixture distribution method was used (Joseph et al. 2025): consumption days were modelled with a ${s.consumptionModel === 'binomial' ? 'binomial' : 'beta-binomial'} distribution and usual intake = probability of consumption × usual amount on consumption days.` : ''}</p>`);
+  const gaps = state.table.map((x) => x['Energy|gap']).filter(Number.isFinite);
+  if (gaps.length) {
+    const g = summary(gaps);
+    p.push(`<p><b>Energy gap</b> = energy required − usual energy intake, with energy required = ${state.energy.perKg} kcal × body weight (kg) per day. ${g.n} participants: mean ${fmtNum(g.mean, 1)} (SD ${fmtNum(g.sd, 1)}) kcal/day, median ${fmtNum(g.median, 1)} (${fmtNum(g.p25, 1)}, ${fmtNum(g.p75, 1)}); ${fmtNum((100 * gaps.filter((v) => v > 0).length) / g.n, 1)}% are below the requirement. Breast milk counts only if it was added to the intake.</p>`);
+  }
   if (state.additions.enabled) p.push(`<p>${esc(state.additions.label)}: ${state.postLog.map(esc).join(' ')} ${esc(state.additions.reference || '')}</p>`);
   const om = state.methods.filter((m) => m.enabled);
   if (om.length) {

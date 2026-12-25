@@ -49,6 +49,10 @@ Click **Load demo data** to try the whole flow with simulated data.
 - **Food groups** tab: amount or any nutrient from each food group, by group; recipes can be split into ingredients.
 - **Present** (full screen), **Download page** (one HTML file with summaries and charts, no participant rows), CSV, Print / PDF.
 
+**Several dashboards:** press **+ New dashboard** to make another one (a copy of the current one), change what it shows and type over its title. Their settings are remembered; the data are not.
+
+**Energy gap:** pick **Energy gap (kcal)** next to the nutrients. Gap = energy required − intake, with energy required = 83 kcal × body weight (kg) per day (changeable; ICMR-NIN 2020 figure for children aged 1–3 years). A positive gap means intake is below the requirement. Breast milk counts only if it is added under Adjustments. The Excel export adds *Energy required* and *Energy gap* beside the usual intakes; participants without a weight are left blank.
+
 ## Statistical methods document
 
 `docs/Statistical_Methods.pdf` (and `.html`) briefly explains every method with its formulae. The same text is in the app under **Methods & help**. Rebuild with `npm run docs`.

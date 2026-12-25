@@ -287,9 +287,12 @@ export function densityChart(series, { title = '', xLabel = '', note = 'Dashed v
   const s = series.filter((x) => x.values.filter(Number.isFinite).length >= 3);
   if (!s.length) return notEnough();
   const all = s.flatMap((x) => x.values.filter(Number.isFinite)).sort((a, b) => a - b);
-  let lo = Math.max(0, all[0] - (all[all.length - 1] - all[0]) * 0.05);
-  const hi = all[Math.floor(0.995 * (all.length - 1))] * 1.08 || all[all.length - 1];
-  if (lo >= hi) lo = 0;
+  // Intakes stop at zero; an energy gap can be below it (intake above the requirement) and must show.
+  const range = all[all.length - 1] - all[0];
+  const top = all[Math.floor(0.995 * (all.length - 1))];
+  let lo = all[0] < 0 ? all[0] - range * 0.05 : Math.max(0, all[0] - range * 0.05);
+  const hi = top > 0 ? top * 1.08 : top + range * 0.05 || all[all.length - 1];
+  if (lo >= hi) lo = hi - (Math.abs(hi) || 1);
   const curves = s.map((x) => ({ ...x, pts: kde(x.values.filter(Number.isFinite), 160, lo, hi), m: mean(x.values.filter(Number.isFinite)) }));
   const yHi = Math.max(...curves.flatMap((c) => c.pts.map((p) => p[1]))) * 1.08 || 1;
   const { svg, sx, sy, M, ih, iw } = canvas({ title, legend: curves.map((c) => ({ name: c.name, color: c.color, kind: 'line' })), xLo: lo, xHi: hi, yLo: 0, yHi, xLabel, yLabel: 'Density' });
