@@ -365,3 +365,8 @@ body.exported .dash { max-width: 1500px; margin: 0 auto; }
 .dash-pick.drop { border-color: transparent; background: transparent; color: #64748b; font-weight: 500; }
 body.presenting .dash-pick.add, body.presenting .dash-pick.drop { display: none; }
 .food-ctl { display: flex; gap: 18px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 10px; }
+
+.card.quick { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border: 2px solid var(--accent, #f97316); }
+.card.quick p { margin: 4px 0 0; }
+.quick-note { margin: 0 0 10px; font-size: 0.9rem; opacity: 0.85; }
+@media print { .quick-note { display: none; } }

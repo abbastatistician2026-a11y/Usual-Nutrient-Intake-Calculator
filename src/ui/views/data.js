@@ -8,6 +8,7 @@ import { detectLayout, isRecognisedSheet, suggestMapping, processIntake, process
 import { SAMPLE_DB } from '../../demo/sampleRecipeDb.js';
 import { makeDemo } from '../../demo/demo.js';
 import { page, card, callout, modal } from '../layout.js';
+import { quickRun } from './model.js';
 
 export const ROLES = [
   ['dr_items', '24-h recall — food / recipe items'],
@@ -315,6 +316,9 @@ export function viewData() {
     next: { label: 'Data check', go: 'check', disabled: !ing },
     hint: ing ? 'Data processed.' : filesUsed.length ? 'Complete the items marked in red.' : '',
   },
+  ing ? h('section', { class: 'card quick' },
+    h('div', null, h('b', null, 'Your data are ready.'), h('p', { class: 'small muted' }, 'Calculate now with the recommended settings, or go step by step with "Data check".')),
+    h('button', { class: 'btn accent big', onclick: quickRun }, '⚡ Calculate and show dashboard')) : null,
   card({ title: 'Study design', num: 1, lead: 'How was intake measured? This decides how the within-person variance is estimated.' },
     h('div', { class: 'tiles' },
       designTile('dr_ffq', '◐', 'One 24-h recall + FFQ', 'Each participant has one 24-h recall and an FFQ converted to a daily intake. The FFQ is used only to estimate the within-person variance; usual intake is predicted from the 24-h recall.'),

@@ -44,7 +44,7 @@ function applyRecommended() {
   render();
 }
 
-export async function runAnalysis() {
+export async function runAnalysis(opts) {
   if (!state.ingest || !state.selectedNutrients || !state.selectedNutrients.size) return;
   if (designMessages().some((m) => m[0] === 'error')) return;
   const nutrients = state.ingest.nutrientsPresent.filter((k) => state.selectedNutrients.has(k)).map((k) => nutrientInfo(k));
@@ -75,12 +75,26 @@ export async function runAnalysis() {
     if (!state.results.some((r) => r.nutrient === state.selectedNutrient && !r.error)) state.selectedNutrient = state.results.find((r) => !r.error)?.nutrient || null;
     state.busy = null;
     const failed = state.results.filter((r) => r.error).length;
-    toast(`Models fitted in ${state.runInfo.seconds.toFixed(1)} s.${failed ? ` ${failed} nutrient(s) could not be estimated.` : ''} Review the checks, then approve.`, failed ? 'warn' : 'ok', 6000);
+    toast(`Models fitted in ${state.runInfo.seconds.toFixed(1)} s.${failed ? ` ${failed} nutrient(s) could not be estimated.` : ''} ${opts && opts.quiet ? '' : 'Review the checks, then approve.'}`, failed ? 'warn' : 'ok', 6000);
   } catch (e) {
     state.busy = null;
     toast(`Model fitting failed: ${e.message}`, 'error', 10000);
   }
   render();
+}
+
+/** One tap from loaded data to the dashboard: fit with the current settings and accept the suggested models. */
+export async function quickRun() {
+  if (!state.results || state.resultsStale) {
+    await runAnalysis({ quiet: true });
+    if (!state.results) { toast('This could not be calculated yet. Open "Data check" to see what is missing.', 'warn', 8000); go('check'); return; }
+  }
+  if (!state.results.some((r) => !r.error)) { go('model'); return; }
+  state.approved = true;
+  recomputePost();
+  state.quickRun = true;
+  saveLocal();
+  go('dashboard');
 }
 
 onEnter('model', () => {
@@ -110,6 +124,7 @@ function setOverride(key, v) {
 }
 
 function approve() {
+  state.quickRun = false;
   state.approved = true;
   recomputePost();
   saveLocal();

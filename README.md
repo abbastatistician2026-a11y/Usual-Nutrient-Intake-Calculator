@@ -40,6 +40,10 @@ An offline, single-file application for estimating **usual (long-term) nutrient 
 
 Click **Load demo data** to try the whole flow with simulated data.
 
+## Quick start
+
+Load your files (or the demo), then press **Calculate and show dashboard**. It uses the recommended settings; "Review the models" on the dashboard opens the assumptions.
+
 ## Dashboard
 
 **Dashboard** (step 7) is one screen for showing the results. It works as soon as the data are loaded (24-h recall and FFQ values) and adds **usual intake** once the models are approved.

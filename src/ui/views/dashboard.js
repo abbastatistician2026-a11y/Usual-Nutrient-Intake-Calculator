@@ -113,7 +113,8 @@ export function viewDashboard() {
     kpis(c),
     body,
     h('p', { class: 'dash-foot' }, footnote(c)));
-  return h('div', { class: 'page dash-page' }, dashBar(list), dash);
+  const quick = state.quickRun ? h('p', { class: 'quick-note no-export' }, 'Calculated with the recommended settings. ', h('button', { class: 'btn small ghost', onclick: () => go('model') }, 'Review the models')) : null;
+  return h('div', { class: 'page dash-page' }, quick, dashBar(list), dash);
 }
 
 function footnote(c) {
