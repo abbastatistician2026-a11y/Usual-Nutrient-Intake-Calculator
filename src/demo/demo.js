@@ -39,7 +39,7 @@ export function makeDemo({ n = 160, seed = 20261209, extraRecallShare = 0 } = {}
     const id = `CG${String(i).padStart(4, '0')}`;
     const sex = r() < 0.5 ? 'Male' : 'Female';
     const ageM = 24 + Math.floor(r() * 12);
-    const appetite = Math.exp(0.35 * norm());
+    const appetite = (Math.exp(0.35 * norm())) * 1.7; // toddlers eating about 800 to 900 kcal a day from food
     const likesMilk = r() < 0.75;
     const nRecalls = r() < extraRecallShare ? 2 : 1;
     let index = 0;
