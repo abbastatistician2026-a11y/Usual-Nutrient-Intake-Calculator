@@ -203,7 +203,7 @@ ol.steps p { margin: 2px 0; max-width: 960px; color: #334155; }
 .tally { display: inline-flex; gap: 6px; }
 
 /* ---------- charts ---------- */
-.chart-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; margin-top: 14px; }
+.chart-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); gap: 16px; margin-top: 14px; }
 .chart-box { margin: 0; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
 .chart-area { position: relative; }
 svg.chart { display: block; width: 100%; height: auto; }
@@ -247,7 +247,7 @@ svg.chart { display: block; width: 100%; height: auto; }
   .nav-step { width: auto; }
   .footer-bar { left: 0; padding: 10px 16px; }
   main { padding: 18px 16px 110px; }
-  .tiles, .grid-2, .grid-3 { grid-template-columns: 1fr; }
+  .tiles, .grid-2, .grid-3 { grid-template-columns: minmax(0, 1fr); }
   .setting { grid-template-columns: 1fr; }
   .file-main { grid-template-columns: 40px 1fr; }
   .check-item { grid-template-columns: 28px 1fr; }
