@@ -110,7 +110,7 @@ export function schemeGroups(scheme) {
 export function ffqTextColumn(scheme, file) {
   const m = file.mapping || {};
   if (scheme.ffqTextCol && file.columns.includes(scheme.ffqTextCol)) return scheme.ffqTextCol;
-  return findColumn(file.columns, ['Question', 'Questions', 'Question_text', 'FFQ_question']) || m.qnoCol || m.catCol || m.nameCol || null;
+  return findColumn(file.columns, ['Question', 'Questions', 'Question_text', 'FFQ_question']) || m.nameCol || m.catCol || m.qnoCol || null;
 }
 
 /** 24-h recall column with the food group: the chosen one, else Food_Group / Food group, else none (database group). */

@@ -466,8 +466,13 @@ export function ffqCategoryMatches(files, idx, overrides = {}) {
 }
 
 /** Merge anthropometry into participant info. */
+/** Columns that hold anthropometric z-scores (WHZ, WAZ, HAZ, BAZ, … or any "z-score" column). */
+export const Z_COL_RE = /^(w[hl]z|waz|[hl]az|baz|bmi_?z|bmiz|hcz|hcaz|acz|muac_?z|z_?(wei|len|hei|wfl|wfh|bmi|hc|ac))$|z[\s_-]?score|(^|[\s_])z$/i;
+export function zScoreColumns(columns) { return (columns || []).filter((c) => Z_COL_RE.test(String(c).trim())); }
+
 export function processAnthro(file, idClean, people) {
   const m = file.mapping;
+  const zCols = zScoreColumns(file.columns);
   let matched = 0;
   const unmatched = [];
   for (const r of file.records) {
@@ -485,6 +490,7 @@ export function processAnthro(file, idClean, people) {
     if (m.heightCol) set('heightCm', num(r[m.heightCol]));
     if (m.whzCol) set('WHZ', num(r[m.whzCol]));
     for (const extra of m.extraCols || []) set(extra, r[extra]);
+    for (const c of zCols) if (c !== m.whzCol) set(c, num(r[c]));
   }
   return { matched, unmatched };
 }

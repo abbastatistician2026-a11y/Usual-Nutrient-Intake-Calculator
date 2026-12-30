@@ -283,7 +283,7 @@ export function horizontalBarChart(items, { title = '', valueLabel = '', unit = 
 }
 
 /** Kernel density curves for several series, with dashed mean lines and a crosshair tooltip. */
-export function densityChart(series, { title = '', xLabel = '', note = 'Dashed vertical lines mark each mean.' } = {}) {
+export function densityChart(series, { title = '', xLabel = '', note = 'Dashed vertical lines mark each mean.', refLines = [], onPick = null } = {}) {
   const s = series.filter((x) => x.values.filter(Number.isFinite).length >= 3);
   if (!s.length) return notEnough();
   const all = s.flatMap((x) => x.values.filter(Number.isFinite)).sort((a, b) => a - b);
@@ -293,14 +293,21 @@ export function densityChart(series, { title = '', xLabel = '', note = 'Dashed v
   let lo = all[0] < 0 ? all[0] - range * 0.05 : Math.max(0, all[0] - range * 0.05);
   const hi = top > 0 ? top * 1.08 : top + range * 0.05 || all[all.length - 1];
   if (lo >= hi) lo = hi - (Math.abs(hi) || 1);
-  const curves = s.map((x) => ({ ...x, pts: kde(x.values.filter(Number.isFinite), 160, lo, hi), m: mean(x.values.filter(Number.isFinite)) }));
+  let hi2 = hi;
+  for (const r of refLines) if (Number.isFinite(r.x) && r.x > hi2) hi2 = r.x * 1.04;
+  const curves = s.map((x) => ({ ...x, pts: kde(x.values.filter(Number.isFinite), 160, lo, hi2), m: mean(x.values.filter(Number.isFinite)) }));
   const yHi = Math.max(...curves.flatMap((c) => c.pts.map((p) => p[1]))) * 1.08 || 1;
-  const { svg, sx, sy, M, ih, iw } = canvas({ title, legend: curves.map((c) => ({ name: c.name, color: c.color, kind: 'line' })), xLo: lo, xHi: hi, yLo: 0, yHi, xLabel, yLabel: 'Density' });
+  const legend = [...curves.map((c) => ({ name: c.name, color: c.color, kind: 'line' })), ...refLines.filter((r) => Number.isFinite(r.x)).map((r) => ({ name: r.label, color: r.color || '#b91c1c', kind: 'line', dash: true }))];
+  const { svg, sx, sy, M, ih, iw } = canvas({ title, legend, xLo: lo, xHi: hi2, yLo: 0, yHi, xLabel, yLabel: 'Density' });
   for (const c of curves) {
     const d = path(c.pts, sx, sy);
-    svg.appendChild(h('svg:path', { d: `${d}L${sx(hi)},${sy(0)}L${sx(lo)},${sy(0)}Z`, fill: c.color, 'fill-opacity': 0.1, stroke: 'none' }));
+    svg.appendChild(h('svg:path', { d: `${d}L${sx(hi2)},${sy(0)}L${sx(lo)},${sy(0)}Z`, fill: c.color, 'fill-opacity': 0.1, stroke: 'none' }));
     svg.appendChild(h('svg:path', { d, fill: 'none', stroke: c.color, 'stroke-width': 2.2, 'stroke-linejoin': 'round' }));
-    if (c.m <= hi) svg.appendChild(h('svg:line', { x1: sx(c.m), x2: sx(c.m), y1: M.t, y2: M.t + ih, stroke: c.color, 'stroke-width': 1.5, 'stroke-dasharray': '5 4' }));
+    if (c.m <= hi2) svg.appendChild(h('svg:line', { x1: sx(c.m), x2: sx(c.m), y1: M.t, y2: M.t + ih, stroke: c.color, 'stroke-width': 1.5, 'stroke-dasharray': '5 4' }));
+  }
+  for (const r of refLines) {
+    if (!Number.isFinite(r.x)) continue;
+    svg.appendChild(h('svg:line', { x1: sx(r.x), x2: sx(r.x), y1: M.t, y2: M.t + ih, stroke: r.color || '#b91c1c', 'stroke-width': 2.2, 'stroke-dasharray': '7 4', 'pointer-events': 'none' }));
   }
   const tip = tooltip();
   const cross = h('svg:line', { y1: M.t, y2: M.t + ih, stroke: '#64748b', 'stroke-dasharray': '3 3', visibility: 'hidden' });
@@ -310,11 +317,19 @@ export function densityChart(series, { title = '', xLabel = '', note = 'Dashed v
   hit.addEventListener('mousemove', (e) => {
     const r = svg.getBoundingClientRect();
     const px = ((e.clientX - r.left) / r.width) * W;
-    const xv = lo + ((px - M.l) / iw) * (hi - lo);
+    const xv = lo + ((px - M.l) / iw) * (hi2 - lo);
     cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
-    const k = Math.max(0, Math.min(159, Math.round(((xv - lo) / (hi - lo)) * 159)));
-    showTip(tip, svg, e, `<b>${tickLabel(xv)}</b>${curves.map((c) => `<div><span class="dot" style="background:${c.color}"></span>${esc(c.name)}: mean ${tickLabel(c.m)} · density ${c.pts[k][1].toPrecision(2)}</div>`).join('')}`);
+    const k = Math.max(0, Math.min(159, Math.round(((xv - lo) / (hi2 - lo)) * 159)));
+    showTip(tip, svg, e, `<b>${tickLabel(xv)}</b>${curves.map((c) => `<div><span class="dot" style="background:${c.color}"></span>${esc(c.name)}: mean ${tickLabel(c.m)} · density ${c.pts[k][1].toPrecision(2)}</div>`).join('')}${onPick ? '<div class="tip-hint">click to see the participants in this tail</div>' : ''}`);
   });
+  if (onPick) {
+    hit.style.cursor = 'pointer';
+    hit.addEventListener('click', (e) => {
+      const r = svg.getBoundingClientRect();
+      const px = ((e.clientX - r.left) / r.width) * W;
+      onPick(lo + ((px - M.l) / iw) * (hi2 - lo));
+    });
+  }
   hit.addEventListener('mouseleave', () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); });
   svg.appendChild(hit);
   return figure(svg, tip, note, { title });
@@ -396,5 +411,36 @@ export function divergingBarChart(rows, { title = '', xLabel = '', posColor = CO
     svg.appendChild(hit);
   });
   svg.appendChild(h('svg:line', { x1: sx(0), x2: sx(0), y1: top - 6, y2: plotBottom, stroke: INK, 'stroke-width': 1.2, 'stroke-dasharray': '4 3', 'pointer-events': 'none' }));
+  return figure(svg, tip, note, { title });
+}
+
+/**
+ * Scatter of several series with optional horizontal / vertical reference lines and clickable points.
+ * series: [{name, color, points: [{x, y, id, label}]}]; hLines / vLines: [{v, label, color, dash}].
+ */
+export function pointsChart(series, { title = '', xLabel = '', yLabel = '', note = '', hLines = [], vLines = [], onPick = null, width = 980, height = 480 } = {}) {
+  const pts = series.flatMap((s) => s.points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)));
+  if (pts.length < 3) return notEnough('At least 3 participants with both values are needed for this chart.');
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  for (const l of vLines) if (Number.isFinite(l.v)) xs.push(l.v);
+  for (const l of hLines) if (Number.isFinite(l.v)) ys.push(l.v);
+  const px = (Math.max(...xs) - Math.min(...xs)) * 0.05 || 1, py = (Math.max(...ys) - Math.min(...ys)) * 0.06 || 1;
+  const xLo = Math.min(...xs) - px, xHi = Math.max(...xs) + px;
+  const yLo = Math.min(0, Math.min(...ys) - py), yHi = Math.max(...ys) + py;
+  const legend = [...series.filter((s) => s.points.length).map((s) => ({ name: s.name, color: s.color, kind: 'dot' })), ...hLines.filter((l) => l.label).map((l) => ({ name: l.label, color: l.color || '#b91c1c', kind: 'line', dash: true }))];
+  const { svg, sx, sy, M, iw, ih } = canvas({ title, legend, xLo, xHi, yLo, yHi, xLabel, yLabel, width, height });
+  for (const l of vLines) if (Number.isFinite(l.v)) svg.appendChild(h('svg:line', { x1: sx(l.v), x2: sx(l.v), y1: M.t, y2: M.t + ih, stroke: l.color || '#94a3b8', 'stroke-width': 1.4, 'stroke-dasharray': '4 4', 'pointer-events': 'none' }));
+  for (const l of hLines) if (Number.isFinite(l.v)) svg.appendChild(h('svg:line', { x1: M.l, x2: M.l + iw, y1: sy(l.v), y2: sy(l.v), stroke: l.color || '#b91c1c', 'stroke-width': 2.2, 'stroke-dasharray': '7 4', 'pointer-events': 'none' }));
+  const tip = tooltip();
+  for (const s of series) {
+    for (const p of s.points) {
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+      const c = h('svg:circle', { cx: sx(p.x), cy: sy(p.y), r: 4.2, fill: s.color, 'fill-opacity': 0.7, stroke: '#fff', 'stroke-width': 1, style: onPick ? 'cursor:pointer' : null });
+      c.addEventListener('mousemove', (e) => showTip(tip, svg, e, `<b>${esc(p.label || p.id || '')}</b> · ${esc(s.name)}<br>${esc(xLabel)}: ${tickLabel(p.x)}<br>${esc(yLabel)}: ${tickLabel(p.y)}${onPick ? '<div class="tip-hint">click to open the participant</div>' : ''}`));
+      c.addEventListener('mouseleave', () => { tip.hidden = true; });
+      if (onPick) c.addEventListener('click', () => onPick(p, s));
+      svg.appendChild(c);
+    }
+  }
   return figure(svg, tip, note, { title });
 }

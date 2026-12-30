@@ -224,6 +224,16 @@ export async function runFoodGroups({ groupObs, groups, nutrients, people, setti
         results.push({ nutrient: n.key, label: `${g} · ${n.label}`, group: g, unit: n.unit, allZero: true, results: results0, steps: [], warnings: [], modelType: 'none (no intake)' });
         continue;
       }
+      // Within-person variation needs someone with intake from this group on two occasions (two recalls, or a
+      // recall and the FFQ). Otherwise imputed zeros would stand in for the second value and give a flat result.
+      const posBy = new Map();
+      for (const o of obs) if (o.values[n.key] > 0) posBy.set(o.pid, (posBy.get(o.pid) || 0) + 1);
+      if (![...posBy.values()].some((c) => c >= 2)) {
+        const ffqPos = obs.some((o) => o.instrument === 'FFQ' && o.values[n.key] > 0);
+        results.push({ nutrient: n.key, group: g, unit: n.unit, steps: [], warnings: [], label: `${g} · ${n.label}`,
+          error: `No participant has intake from this group on two occasions${ffqPos ? '' : ' (no FFQ item falls in this group)'}, so its within-person variation cannot be estimated.` });
+        continue;
+      }
       try {
         res = estimateNutrient(n.key, groupObs.get(g), people, { ...settings, distributionOverrides: {} }, `${g} · ${n.label}`);
       } catch (e) {

@@ -95,6 +95,9 @@ export function makeDemo({ n = 160, seed = 20261209, extraRecallShare = 0 } = {}
     anthro.push({
       'Participant ID': id, Gender1: sex, WEIGHT_KG: wt, LENGTH_CM: ht, Age_in_months: ageM, days: Math.round(ageM * 30.4375),
       WHZ: Math.round((norm() * 1.0 - 0.6) * 100) / 100,
+      // from the same draws (no extra random numbers, so the rest of the demo is unchanged)
+      WAZ: Math.round(((wt - (12.2 + (ageM - 24) * 0.17)) / 1.3 - 0.9) * 100) / 100,
+      HAZ: Math.round(((ht - (86 + (ageM - 24) * 0.7)) / 3.4 - 1.1) * 100) / 100,
     });
   }
   const cols = (arr) => Object.keys(arr[0]);

@@ -52,6 +52,11 @@ Load your files (or the demo), then press **Calculate and show dashboard**. It u
 - Cards for the chosen nutrients: mean ± SD, median (Q1, Q3), density curves, and a table by group.
 - **Group by** sex, age (your own cut points) or any participant column; **Show only** one category.
 - **Food groups** tab: amount or any nutrient from each food group, by group; recipes can be split into ingredients.
+- **All together** (under *Values*): 24-h recall, FFQ and usual intake drawn on one density plot per nutrient, with n, mean ± SD and median for each.
+- **Click a tail** of any density curve to list the participants beyond that point (≥ the clicked value right of the median, ≤ it left of the median), with their recall, FFQ and usual values. Click a participant to open their **24-h recall vs FFQ** window, as in the THR data check app: every recall row (meal, food, food group, quantity, unit, grams, nutrient) with the total per day, every FFQ item (frequency, quantity, unit, g/day, nutrient) with the total, sex, age, weight and z-scores, and **Prev / Next** through the list.
+- **Energy requirement line:** on the energy plots a dashed red line marks the average requirement (83 kcal/kg/day × each child's weight, averaged), and the card gives the % of participants below and at or above **their own** requirement.
+- **Energy & z-scores** tab (when the anthropometry file has z-scores, e.g. WHZ, WAZ, HAZ, BAZ): energy (kcal/day or kcal/kg/day) against the chosen z-score, with the requirement line, lines at z = −2 and +2, and a table of % below / at or above the requirement by z-score band. Click a point to open that participant.
+- **Food groups → Values from: Usual intake (DR + FFQ model):** usual intake of grams or any nutrient from each food group, per participant, with the same measurement-error model (the FFQ, or a second recall, as the repeat). Groups that nobody eats on two occasions are listed as not estimated, with the reason; download per-participant values as CSV.
 - **Present** (full screen), **Download page** (one HTML file with summaries and charts, no participant rows), CSV, Print / PDF.
 
 **Several dashboards:** press **+ New dashboard** to make another one (a copy of the current one), change what it shows and type over its title. Their settings are remembered; the data are not.
