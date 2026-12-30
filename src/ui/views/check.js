@@ -2,7 +2,7 @@
 import { h, table, download, fmtNum, badge } from '../dom.js';
 import { state, render, go, nutrientInfo, settingsChanged } from '../state.js';
 import { toCsv } from '../../io/table.js';
-import { mean } from '../../stats/describe.js';
+import { mean, summary } from '../../stats/describe.js';
 import { page, card, callout, stat, empty } from '../layout.js';
 
 export function designMessages() {
@@ -21,14 +21,37 @@ export function designMessages() {
 }
 
 /** Share of zero values on 24-h recall days (the rule for zeros is applied to recall days only). */
+/**
+ * Per nutrient: each participant's total intake per day (all foods of a recall day added up; with
+ * several recalls, the average of the person's daily totals; the FFQ total per day), then the mean,
+ * SD and median over participants. Zero % stays per recall day (it decides the model).
+ */
 export function nutrientOverview() {
   const ing = state.ingest;
   const dr = ing.observations.filter((o) => o.instrument === 'DR');
   const ffq = ing.observations.filter((o) => o.instrument === 'FFQ');
+  const perPerson = (obs, k) => {
+    const m = new Map();
+    for (const o of obs) {
+      const v = o.values[k];
+      if (!Number.isFinite(v)) continue;
+      const e = m.get(o.pid) || { s: 0, n: 0 };
+      e.s += v; e.n++;
+      m.set(o.pid, e);
+    }
+    return [...m.values()].map((e) => e.s / e.n);
+  };
   return ing.nutrientsPresent.map((k) => {
-    const d = dr.map((o) => o.values[k]).filter(Number.isFinite);
-    const f = ffq.map((o) => o.values[k]).filter(Number.isFinite);
-    return { k, info: nutrientInfo(k), dr: d.length ? mean(d) : null, ffq: f.length ? mean(f) : null, zero: d.length ? (100 * d.filter((v) => v === 0).length) / d.length : null, ffqZero: f.length ? (100 * f.filter((v) => v === 0).length) / f.length : null };
+    const dayVals = dr.map((o) => o.values[k]).filter(Number.isFinite);
+    const d = perPerson(dr, k), f = perPerson(ffq, k);
+    const sd = d.length ? summary(d) : null, sf = f.length ? summary(f) : null;
+    return {
+      k, info: nutrientInfo(k),
+      nDr: d.length, dr: sd ? sd.mean : null, drSd: sd ? sd.sd : null, drMedian: sd ? sd.median : null, drP25: sd ? sd.p25 : null, drP75: sd ? sd.p75 : null,
+      nFfq: f.length, ffq: sf ? sf.mean : null, ffqMedian: sf ? sf.median : null,
+      zero: dayVals.length ? (100 * dayVals.filter((v) => v === 0).length) / dayVals.length : null,
+      ffqZero: f.length ? (100 * f.filter((v) => v === 0).length) / f.length : null,
+    };
   });
 }
 
@@ -70,7 +93,7 @@ export function viewCheck() {
   msgs.map(([k, m]) => callout(k, m)),
   card({
     title: 'Nutrients to analyse',
-    lead: `Zero % is the share of 24-h recall days with no intake. Up to ${thr}%: zeros are replaced by a small value. Above ${thr}%: the two-part model (probability of consumption × amount) is used.`,
+    lead: `Intakes are each participant's total per day (all foods of the day added up; with several recalls, the average of the person's daily totals); mean, SD and median are over participants. Zero % is the share of 24-h recall days with no intake. Up to ${thr}%: zeros are replaced by a small value. Above ${thr}%: the two-part model (probability of consumption × amount) is used.`,
     actions: [
       h('button', { class: 'btn small ghost', onclick: () => { state.selectedNutrients = new Set(keys); settingsChanged(); render(); } }, 'Select all'),
       h('button', { class: 'btn small ghost', onclick: () => { state.selectedNutrients = new Set(); settingsChanged(); render(); } }, 'Select none')],
@@ -78,8 +101,13 @@ export function viewCheck() {
   table([
     { label: '', get: (r) => h('input', { type: 'checkbox', 'aria-label': `Analyse ${r.info.label}`, checked: sel.has(r.k), onchange: (e) => toggle(r.k, e.target.checked) }) },
     { label: 'Nutrient', get: (r) => h('b', null, r.info.label) },
-    { label: 'Mean per day, 24-h recall', num: true, get: (r) => r.dr },
-    { label: 'Mean per day, FFQ', num: true, get: (r) => r.ffq },
+    { label: 'Participants', num: true, get: (r) => r.nDr, d: 0, title: 'Participants with a 24-h recall value for this nutrient' },
+    { label: '24-h recall: mean', num: true, get: (r) => r.dr, title: 'Mean over participants of the total intake per day' },
+    { label: 'SD', num: true, get: (r) => r.drSd },
+    { label: 'Median', num: true, get: (r) => r.drMedian },
+    { label: 'P25 – P75', get: (r) => (Number.isFinite(r.drP25) ? `${fmtNum(r.drP25)} – ${fmtNum(r.drP75)}` : '–') },
+    { label: 'FFQ: mean', num: true, get: (r) => r.ffq, title: 'Mean over participants of the FFQ total per day' },
+    { label: 'FFQ: median', num: true, get: (r) => r.ffqMedian },
     { label: 'Zero % (recall days)', num: true, get: (r) => r.zero, d: 1 },
     { label: 'Model that will be used', get: (r) => modelBadge(r.zero) },
   ], rows.map((r) => ({ ...r, _class: sel.has(r.k) ? '' : 'muted' })), { maxRows: 200 })),
