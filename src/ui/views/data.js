@@ -22,7 +22,8 @@ const SHORT = { dr_items: 'DR', ffq_items: 'FFQ', wide: 'NUT', anthro: 'INFO', i
 const FIELDS = {
   common: [['idCol', 'Participant ID', true], ['sexCol', 'Sex / gender'], ['ageMonthsCol', 'Age in months'], ['ageDaysCol', 'Age in days']],
   dr_items: [
-    ['dayCol', 'Recall (day) identifier', false, 'e.g. DR_ID. Different values for one participant are different recall days.'],
+    ['recipeIdCol', 'Recipe entry ID (DR_ID)', false, 'Rows of a participant with the same value are one recipe: only the first row is counted (no double counting).'],
+    ['dayCol', 'Recall (day) identifier', false, 'e.g. Recall_no. Different values for one participant are different recall days.'],
     ['codeCol', 'Food / recipe code', false, 'Matched to Food_code or Recipe_ID in the database.'],
     ['nameCol', 'Food / recipe name', false, 'Used when the code is blank or unknown (names and aliases).'],
     ['otherNameCol', '"Other" item name', false, 'Name typed when the item was "Other".'],
@@ -111,7 +112,7 @@ function detectionChips(f) {
   const m = f.mapping || {};
   const chip = (label, col) => h('span', { class: `chip static ${col ? '' : 'missing'}` }, h('span', { class: 'k' }, `${label}:`), col || 'not found');
   const out = [chip('ID', m.idCol)];
-  if (f.role === 'dr_items') out.push(chip('Recall day', m.dayCol), chip('Food code', m.codeCol || m.nameCol), chip('Amount', m.gramsCol || (m.qtyCol && `${m.qtyCol} × ${m.unitCol || 'unit'}`)));
+  if (f.role === 'dr_items') out.push(m.recipeIdCol ? chip('Recipe ID (counted once)', m.recipeIdCol) : null, chip('Recall day', m.dayCol), chip('Food code', m.codeCol || m.nameCol), chip('Amount', m.gramsCol || (m.qtyCol && `${m.qtyCol} × ${m.unitCol || 'unit'}`)));
   if (f.role === 'ffq_items') out.push(chip('Food group', m.catCol || m.qnoCol), chip('Amount/day', m.gramsDayCol || [m.perDayCol || m.freqCol, m.qtyCol].filter(Boolean).join(' × ')));
   if (f.role === 'wide') {
     out.push(chip('Recall / instrument', m.recallCol));

@@ -29,13 +29,15 @@ An offline, single-file application for estimating **usual (long-term) nutrient 
    - **Harmonised groups (FFQ ↔ 24-h recall scheme)** — the default when an FFQ is loaded. FFQ rows are classified by ordered keyword rules on the question text (first rule whose keyword is inside the lower-cased text wins → FFQ category → harmonised group; the preset follows the `harmonize_ffq` rules, including the "sweets" target, except that the sweet-milk-dalia (THR Foods) and beverages/milkshakes (Purchased from outside) rules are tried before the milk rule). 24-h recall rows are classified by their `Food_Group` column (or the database IFCT group) through a name map (preset = `harmonize_dr`; letters-only comparison). Everything — rules, keywords, rule order, per-question overrides, recall-group map, extra groups — is editable in the **Harmonised food groups** window.
    - **FFQ vs 24-h recall by food group**: diverging bar chart of the mean FFQ − DR difference per group (participants with both instruments; DR averaged over the person's recalls) with 95% CIs, in g/day of food or any nutrient, for the groups you tick. Download as PNG or CSV.
    - Usual intake can be calculated for any single group ("only" link) and for **Food amount (g)** as well as nutrients.
-7. **Export.** A six-sheet Excel workbook:
+7. **Export.** An eight-sheet Excel workbook:
    1. `Usual_Intake` – Participant ID, age, sex, anthropometry, usual intakes, an **Outlier** column and one flag column per method;
    2. `FoodGroup_Usual_Intake` – usual intake from each selected food group;
-   3. `DR_Items_Nutrients` – the 24-h recall data as imported with item-wise nutrients;
-   4. `DR_Per_Participant` – recall nutrients, one row per participant;
-   5. `FFQ_Items_Nutrients` – the FFQ data as imported with food-group-wise nutrients;
-   6. `FFQ_Per_Participant` – FFQ nutrients, one row per participant;
+   3. `DR_Items_Nutrients` – the 24-h recall data as imported with item-wise nutrients and a **Counted** column (repeated DR_ID rows say "No — same DR_ID as row n");
+   4. `DR_Items_Per_Participant` – one row per recipe / food eaten (the first row of each DR_ID), sorted by participant and recall day, with grams and nutrients;
+   5. `DR_Ingredients` – every recipe eaten split into its ingredients from the recipe database, with each ingredient's raw grams and nutrients (single foods as one row; the rows add up to the recipe);
+   6. `DR_Per_Participant` – recall nutrients, one row per participant;
+   7. `FFQ_Items_Nutrients` – the FFQ data as imported with food-group-wise nutrients;
+   8. `FFQ_Per_Participant` – FFQ nutrients, one row per participant;
 
    plus, optionally, a `Model_Summary` sheet and a `Plots` sheet with the figures of the nutrients you choose. Also a printable methods & results report, CSV and a project file.
 
@@ -44,6 +46,10 @@ Click **Load demo data** to try the whole flow with simulated data.
 ## Quick start
 
 Load your files (or the demo), then press **Calculate and show dashboard**. It uses the recommended settings; "Review the models" on the dashboard opens the assumptions.
+
+## Recipe written on several rows (DR_ID)
+
+When the recall repeats a recipe on several rows that share one **DR_ID** (for example one row per ingredient), the rows of a participant with the same DR_ID are one recipe: **only the first row is counted**, as in the THR data check app, so its nutrients are not added twice. The app recognises such a column by itself (rows sharing the value have the same recipe name / code); a DR_ID that numbers a whole recall day (different foods) is still used as the recall day. Change it under *Review columns → Recipe entry ID (DR_ID)*. The data check lists how many rows were not counted again.
 
 ## Dashboard
 

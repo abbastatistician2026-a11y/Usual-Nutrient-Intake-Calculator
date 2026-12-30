@@ -106,11 +106,42 @@ export function dayColumnIsPerRow(records, idCol, dayCol) {
   }
   return rows >= 2 * people.size && pairs.size > 0.8 * rows;
 }
-function chooseDayColumn(columns, records, idCol) {
+// ---------- a recipe-entry ID (e.g. DR_ID): rows that share it are one recipe, counted once ----------
+const RECIPE_ID_CANDIDATES = ['DR_ID', 'Unique recipe ID', 'Unique_recipe_ID', 'Recipe_entry_ID', 'DR_Item_ID', 'Item_entry_ID', 'Entry_ID'];
+/**
+ * True when rows sharing a value of `col` (within a participant) are the same recipe written on several
+ * rows — the same recipe name / code on every row of a group — as in the THR data-check convention.
+ * A recall-day ID instead groups different foods.
+ */
+export function isRecipeIdColumn(records, idCol, col, nameCols = []) {
+  if (!col || !idCol) return false;
+  const groups = new Map();
+  for (const r of records) {
+    const pid = str(r[idCol]), v = str(r[col]);
+    if (!pid || !v) continue;
+    const k = `${pid}\u0000${v}`;
+    const label = nameCols.map((c) => (c ? matchKey(str(r[c])) : '')).join('|');
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(label);
+  }
+  const multi = [...groups.values()].filter((g) => g.length >= 2);
+  if (!multi.length) return false;
+  const same = multi.filter((g) => g.every((x) => x === g[0])).length;
+  return same / multi.length >= 0.6;
+}
+function chooseRecipeIdColumn(columns, records, idCol, nameCols) {
+  for (const cand of RECIPE_ID_CANDIDATES) {
+    const c = findColumn(columns, [cand]);
+    if (c && isRecipeIdColumn(records, idCol, c, nameCols)) return c;
+  }
+  return null;
+}
+
+function chooseDayColumn(columns, records, idCol, skip = null) {
   let rejected = null;
   for (const cand of DAY_CANDIDATES) {
     const c = findColumn(columns, [cand]);
-    if (!c) continue;
+    if (!c || c === skip) continue;
     if (dayColumnIsPerRow(records, idCol, c)) { rejected = rejected || c; continue; }
     return { dayCol: c, dayColRejected: rejected };
   }
@@ -141,11 +172,15 @@ export function suggestMapping(layout, columns, records, catalogue) {
     return { ...base, layout, recallCol, ffqValues, nutrientMap: det.mapping, nutrientHow: det.how, instrument: 'mixed' };
   }
   if (layout === 'dr_items') {
+    const codeCol = f(['Food code', 'Food_code', 'FoodCode', 'Item_ID', 'Code', 'Recipe_ID']);
+    const nameCol = f(['Recipe_name', 'Recipe name', 'Food_name', 'Food name', 'Item_name', 'Item']);
+    const recipeIdCol = chooseRecipeIdColumn(columns, records, base.idCol, [nameCol, codeCol]);
     return {
       ...base, layout,
-      ...chooseDayColumn(columns, records, base.idCol),
-      codeCol: f(['Food code', 'Food_code', 'FoodCode', 'Item_ID', 'Code', 'Recipe_ID']),
-      nameCol: f(['Recipe_name', 'Recipe name', 'Food_name', 'Food name', 'Item_name', 'Item']),
+      recipeIdCol,
+      ...chooseDayColumn(columns, records, base.idCol, recipeIdCol),
+      codeCol,
+      nameCol,
       otherNameCol: f(['Other_recipe', 'Other recipe', 'Other_food', 'Other']),
       gramsCol: f(['Quantity (grams)', 'Quantity_grams', 'Grams', 'Weight_g', 'Amount_g', 'Quantity_g']),
       qtyCol: f(['Qty', 'Quantity', 'Amount', 'Portion']),
@@ -269,6 +304,8 @@ export function processIntake(files, { catalogue, dbIndex, idClean, ffqCatMap = 
       else if (!m.dayCol && m.dayColRejected) issues.push({ file: file.name, severity: 'Info', issue: 'Recall-day column not used', detail: `"${m.dayColRejected}" has a different value on almost every row, so it is not a recall-day number. All rows of a participant were counted as one recall day. If participants have several recall days, choose the column that numbers the days under Review columns.` });
       const excl = new Set(m.filterCol ? (m.filterExclude || []).map((v) => (v === BLANK_VALUE ? '' : matchKey(v))) : []);
       const left = new Map();
+      const firstOf = new Map(); // pid|day|recipe ID → the first row (the one that is counted)
+      let nDup = 0;
       file.records.forEach((r, i) => {
         const pid = idClean(r[m.idCol]);
         if (!pid) return;
@@ -277,8 +314,17 @@ export function processIntake(files, { catalogue, dbIndex, idClean, ffqCatMap = 
           const v = str(r[m.filterCol]);
           if (excl.has(matchKey(v))) { left.set(v || BLANK_VALUE, (left.get(v || BLANK_VALUE) || 0) + 1); return; }
         }
-        const dayKey = m.dayCol && !perRowDay ? str(r[m.dayCol]) || '1' : '1';
+        const dayKey = m.dayCol && !perRowDay && m.dayCol !== m.recipeIdCol ? str(r[m.dayCol]) || '1' : '1';
         const o = getObs(pid, 'DR', dayKey, file.name);
+        const recipeId = m.recipeIdCol ? str(r[m.recipeIdCol]) : '';
+        const rk = recipeId ? `${pid}\u0000${dayKey}\u0000${recipeId}` : null;
+        if (rk && firstOf.has(rk)) {
+          // Same DR_ID as an earlier row: the same recipe written again (e.g. one row per ingredient). Not counted.
+          nDup++;
+          const first = firstOf.get(rk);
+          items.push({ ...first, row: i + 2, raw: r, recipeId, dup: true, dupOf: first.row, grams: null, gramsRecorded: first.grams, nutrients: {}, gramsHow: `same ${m.recipeIdCol} as row ${first.row} — not counted again` });
+          return;
+        }
         const code = m.codeCol ? r[m.codeCol] : '';
         let nm = m.nameCol ? str(r[m.nameCol]) : '';
         const other = m.otherNameCol ? str(r[m.otherNameCol]) : '';
@@ -303,8 +349,9 @@ export function processIntake(files, { catalogue, dbIndex, idClean, ffqCatMap = 
           group: groupOf(item), ifctCategory: item ? item.category : '',
           meal: m.mealCol ? str(r[m.mealCol]) : '',
           qty: m.qtyCol ? r[m.qtyCol] : null, unit, grams, gramsHow, match: how,
-          nutrients: {}, item, raw: r,
+          nutrients: {}, item, raw: r, recipeId,
         };
+        if (rk) firstOf.set(rk, row);
         if (!item) {
           issues.push({ file: file.name, row: i + 2, pid, severity: 'Warning', issue: 'Food/recipe not found in database', detail: `${label || '(blank)'} — ${how}. Counted as 0.` });
         } else if (grams === null) {
@@ -320,6 +367,7 @@ export function processIntake(files, { catalogue, dbIndex, idClean, ffqCatMap = 
         }
         items.push(row);
       });
+      if (nDup) issues.push({ file: file.name, severity: 'Info', issue: `Rows with a repeated ${m.recipeIdCol} counted once`, detail: `${nDup} row(s) repeat the DR_ID of an earlier row of the same participant (the same recipe on several rows). Only the first row of each ${m.recipeIdCol} is counted, so the recipe's nutrients are not added twice.` });
       if (left.size) issues.push({ file: file.name, severity: 'Info', issue: `Rows left out by "${m.filterCol}"`, detail: [...left].map(([v, n]) => `${v}: ${n}`).join('; ') });
     } else if (m.layout === 'ffq_items') {
       if (!dbIndex) { issues.push({ file: file.name, severity: 'Error', issue: 'Item-level FFQ data needs the Recipe & Nutrient database (FFQ category nutrients). Load it in step 1.' }); continue; }

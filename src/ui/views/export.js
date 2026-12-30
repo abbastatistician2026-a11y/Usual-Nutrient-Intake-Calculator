@@ -18,6 +18,8 @@ const SHEETS = [
   ['Usual_Intake', 'Usual intake per participant', 'Participant ID, age, sex and anthropometry first, then the usual intake of every nutrient, energy required and energy gap (when weight and energy are known), an "Outlier" column and one flag column per method.'],
   ['FoodGroup_Usual_Intake', 'Food-group usual intake', 'Usual intake from each selected food group (IFCT / FFQ groups), one row per participant.'],
   ['DR_Items_Nutrients', '24-h recall — items', 'The recall data exactly as imported, plus the matched food, food group, grams used and the nutrients of every item.'],
+  ['DR_Items_Per_Participant', '24-h recall — items per participant', 'One row per recipe or food eaten, sorted by participant and recall day, with its grams and nutrients. Rows sharing a DR_ID are one recipe: only the first row is used, so nutrients are not counted twice.'],
+  ['DR_Ingredients', '24-h recall — ingredients', 'Each recipe eaten split into its ingredients (from the recipe database), with the raw grams and nutrients of every ingredient. Single foods appear as one row. The ingredient rows of a recipe add up to the recipe.'],
   ['DR_Per_Participant', '24-h recall — per participant', 'Nutrient totals per participant (mean of recall days, or one row per day).'],
   ['FFQ_Items_Nutrients', 'FFQ — items', 'The FFQ data as imported, plus FFQ food group, the mapped group, grams per day and nutrients.'],
   ['FFQ_Per_Participant', 'FFQ — per participant', 'FFQ nutrient intake per day, one row per participant.'],
@@ -144,10 +146,10 @@ export function viewExport() {
   const fgNote = !state.fg.results ? 'not calculated yet (the sheet will contain a note)' : state.fg.stale ? 'out of date' : `${new Set(state.fg.results.map((r) => r.group)).size} group(s)`;
   return page({
     eyebrow: 'Step 7', title: 'Export results',
-    sub: 'Download the six-sheet Excel workbook, optionally with plots for chosen nutrients, plus a methods & results report and a project file to repeat the analysis.',
+    sub: 'Download the Excel workbook, optionally with plots for chosen nutrients, plus a methods & results report and a project file to repeat the analysis.',
     back: { label: 'Food groups', go: 'foodgroups' },
   },
-  card({ title: 'Excel workbook', lead: 'Six sheets, always in this order:' },
+  card({ title: 'Excel workbook', lead: 'Eight sheets, always in this order:' },
     h('div', { class: 'export-sheets' }, SHEETS.map(([name, title, text], i) => h('div', { class: 'export-sheet' }, h('span', { class: 'n' }, String(i + 1)),
       h('div', null, h('b', null, title), h('div', null, h('code', { class: 'small' }, name)), h('p', { class: 'small muted' }, text),
         name === 'FoodGroup_Usual_Intake' ? h('p', { class: 'small' }, `Food groups: ${fgNote}. `, h('button', { class: 'linklike', onclick: () => go('foodgroups') }, 'Open food groups')) : null)))),

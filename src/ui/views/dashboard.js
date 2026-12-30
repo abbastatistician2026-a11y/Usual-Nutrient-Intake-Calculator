@@ -459,22 +459,22 @@ function personWindow(c) {
     ['DR', 'FFQ', 'usual'].filter((q) => vals[q] !== undefined).map((q) => chip(`${SET_NAMES[q]}${q === 'DR' ? ' (total per day)' : q === 'FFQ' ? ' (per day)' : ''}`, `${num(vals[q])}${unit}`)),
     k === c.ek && Number.isFinite(vals.req) ? chip(`Requirement (${state.energy.perKg} kcal/kg)`, `${num(vals.req, 0)} kcal`) : null),
   h('div', { class: 'pgrid' },
-    h('section', { class: 'ppane' }, h('h3', null, 'Dietary recall', h('span', { class: 'muted small' }, ` · ${dr.length} rows · ${days.length} day(s) · ${num(sum(dr, (r) => r.grams), 0)} g`)),
+    h('section', { class: 'ppane' }, h('h3', null, 'Dietary recall', h('span', { class: 'muted small' }, ` · ${dr.length} rows${dr.some((r) => r.dup) ? ` (${dr.filter((r) => !r.dup).length} counted)` : ''} · ${days.length} day(s) · ${num(sum(dr, (r) => r.grams), 0)} g`)),
       dr.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'data compact' },
         h('thead', null, h('tr', null, days.length > 1 ? h('th', null, 'Day') : null, h('th', null, 'Meal'), h('th', null, 'Food / recipe'), h('th', null, 'Food group'), h('th', { class: 'num' }, 'Qty'), h('th', null, 'Unit'), h('th', { class: 'num' }, 'Grams'), h('th', { class: 'num' }, info.label))),
         h('tbody', null, days.flatMap((dk) => {
           const rs = dr.filter((r) => r.dayKey === dk);
-          return [...rs.map((r) => h('tr', { class: r.item ? '' : 'warn-row' },
+          return [...rs.map((r) => h('tr', { class: r.dup ? 'muted-row' : r.item ? '' : 'warn-row', title: r.dup ? `Same DR_ID (${r.recipeId}) as row ${r.dupOf}: the recipe is counted once` : null },
             days.length > 1 ? h('td', null, dk) : null, h('td', null, r.meal || ''), h('td', { title: r.match || '' }, r.recordedName || r.name || ''), h('td', null, r.group || ''),
-            h('td', { class: 'num' }, String(qtyOf(r))), h('td', null, String(unitOf(r))), h('td', { class: 'num' }, num(r.grams)), h('td', { class: 'num' }, num(nv(r))))),
-          h('tr', { class: 'total' }, h('td', { colspan: days.length > 1 ? 6 : 5 }, days.length > 1 ? `Total, day ${dk}` : 'Total per day'), h('td', { class: 'num' }, num(sum(rs, (r) => r.grams), 0)), h('td', { class: 'num' }, num(sum(rs, nv))))];
+            h('td', { class: 'num' }, String(qtyOf(r))), h('td', null, String(unitOf(r))), r.dup ? h('td', { class: 'num muted small', colspan: 2 }, 'same DR_ID') : [h('td', { class: 'num' }, num(r.grams)), h('td', { class: 'num' }, num(nv(r)))])),
+          h('tr', { class: 'total' }, h('td', { colspan: days.length > 1 ? 6 : 5 }, `${days.length > 1 ? `Total, day ${dk}` : 'Total per day'}${rs.some((r) => r.dup) ? ' (one row per DR_ID)' : ''}`), h('td', { class: 'num' }, num(sum(rs, (r) => r.grams), 0)), h('td', { class: 'num' }, num(sum(rs, nv))))];
         })))) : h('p', { class: 'muted' }, 'No item-level 24-h recall rows for this participant.')),
     h('section', { class: 'ppane' }, h('h3', null, 'FFQ', h('span', { class: 'muted small' }, ` · ${ffq.length} items · ${num(sum(ffq, (r) => r.grams), 0)} g/day`)),
       ffq.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'data compact' },
         h('thead', null, h('tr', null, h('th', null, 'Item'), showCat ? h('th', null, 'Category') : null, h('th', null, 'Frequency'), h('th', { class: 'num' }, 'Qty'), h('th', null, 'Unit'), h('th', { class: 'num' }, 'g/day'), h('th', { class: 'num' }, `${info.label}/day`))),
         h('tbody', null, ffq.map((r) => h('tr', { class: r.grams > 0 ? '' : 'muted-row' },
           h('td', null, r.name || r.code || ''), showCat ? h('td', null, r.ffqGroup || '') : null, h('td', null, String(freqOf(r))), h('td', { class: 'num' }, String(qtyOf(r))), h('td', null, String(unitOf(r))),
-          h('td', { class: 'num' }, num(r.grams)), h('td', { class: 'num' }, num(nv(r))))),
+          r.dup ? h('td', { class: 'num muted small', colspan: 2 }, 'same DR_ID') : [h('td', { class: 'num' }, num(r.grams)), h('td', { class: 'num' }, num(nv(r)))])),
         h('tr', { class: 'total' }, h('td', { colspan: showCat ? 5 : 4 }, 'Total per day'), h('td', { class: 'num' }, num(sum(ffq, (r) => r.grams), 0)), h('td', { class: 'num' }, num(sum(ffq, nv)))))))
         : h('p', { class: 'muted' }, 'No item-level FFQ rows for this participant.'))));
 }

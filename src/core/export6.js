@@ -5,6 +5,9 @@
 //  4 DR_Participant        24-h recall nutrient totals, one row per participant (mean of recall days)
 //  5 FFQ_Items             the FFQ data as imported, with the nutrients of every item / food group
 //  6 FFQ_Participant       FFQ nutrient totals (per day), one row per participant
+// plus, for item-level recalls:
+//    DR_Items_Per_Participant  one row per recipe / food eaten (first row of each DR_ID), sorted by participant
+//    DR_Ingredients            each counted recipe split into its ingredients, with their nutrients
 import { GROUP_UNMATCHED } from './recipedb.js';
 
 const ID = 'Participant ID';
@@ -92,13 +95,13 @@ export function buildSixSheets(ctx) {
         for (const c of f.columns) if (!srcCols.includes(c)) srcCols.push(c);
       }
       const added = instrument === 'DR'
-        ? ['Clean participant ID', 'Recall day', 'Matched code', 'Matched name', 'Item type', 'Food group', 'IFCT group', 'Grams used', 'How grams were found', 'How the item was matched']
+        ? ['Clean participant ID', 'Recall day', 'Counted', 'Matched code', 'Matched name', 'Item type', 'Food group', 'IFCT group', 'Grams used', 'How grams were found', 'How the item was matched']
         : ['Clean participant ID', 'FFQ food group', 'Food group used (mapped)', 'Grams per day used', 'How grams were found'];
       const columns = [...srcCols, ...added, ...nutrients.map(nl)];
       const rows = items.map((it) => {
         const base = srcCols.map((c) => (it.raw ? it.raw[c] ?? null : null));
         const ext = instrument === 'DR'
-          ? [it.pid, it.dayKey, it.code || null, it.name || null, it.itemType || null, it.group || null, it.ifctCategory || null, it.grams, it.gramsHow || null, it.match || null]
+          ? [it.pid, it.dayKey, it.dup ? `No — same DR_ID as row ${it.dupOf}` : 'Yes', it.code || null, it.name || null, it.itemType || null, it.group || null, it.ifctCategory || null, it.grams, it.gramsHow || null, it.match || null]
           : [it.pid, it.ffqGroup || null, ffqMap[it.ffqGroup] || null, it.grams, it.gramsHow || null];
         return [...base, ...ext, ...nutrients.map((n) => (it.nutrients && Number.isFinite(it.nutrients[n.key]) ? it.nutrients[n.key] : null))];
       });
@@ -142,7 +145,47 @@ export function buildSixSheets(ctx) {
     return { name, columns, rows };
   };
 
+  // ---------- recall items per participant, and their ingredients ----------
+  const counted = (ingest.items || []).filter((r) => r.instrument === 'DR' && !r.dup)
+    .sort((a, b) => sortPid(a.pid, b.pid) || String(a.dayKey).localeCompare(String(b.dayKey), undefined, { numeric: true }) || a.row - b.row);
+  const drItemsPerPerson = () => {
+    if (!counted.length) return { name: 'DR_Items_Per_Participant', columns: ['Note'], rows: [['No item-level 24-h recall data were loaded.']] };
+    const pids = [...new Set(counted.map((r) => r.pid))];
+    const pc = personCols(people, pids);
+    const hasId = counted.some((r) => r.recipeId);
+    const columns = [...pc.map((c) => c[0]), 'Recall day', ...(hasId ? ['DR_ID'] : []), 'Source row', 'Meal type', 'Food / recipe (as recorded)', 'Matched code', 'Matched name', 'Item type', 'Food group', 'Quantity', 'Unit', 'Grams eaten', ...nutrients.map(nl)];
+    const rows = counted.map((r) => [...pc.map((c) => c[1](r.pid)), r.dayKey, ...(hasId ? [r.recipeId || null] : []), r.row, r.meal || null, r.recordedName || null, r.code || null, r.name || null, r.itemType || null, r.group || null,
+      r.qty ?? null, r.unit || null, round(r.grams, 2), ...nutrients.map((n) => (r.nutrients && Number.isFinite(r.nutrients[n.key]) ? r.nutrients[n.key] : null))]);
+    return { name: 'DR_Items_Per_Participant', columns, rows };
+  };
+  const drIngredients = () => {
+    if (!counted.length) return { name: 'DR_Ingredients', columns: ['Note'], rows: [['No item-level 24-h recall data were loaded.']] };
+    const pids = [...new Set(counted.map((r) => r.pid))];
+    const pc = personCols(people, pids);
+    const hasId = counted.some((r) => r.recipeId);
+    const columns = [...pc.map((c) => c[0]), 'Recall day', ...(hasId ? ['DR_ID'] : []), 'Source row', 'Meal type', 'Recipe / food code', 'Recipe / food name', 'Grams of recipe eaten',
+      'Ingredient code', 'Ingredient name', 'Ingredient IFCT group', 'Ingredient raw grams', 'Split', ...nutrients.map(nl)];
+    const rows = [];
+    for (const r of counted) {
+      const head = [...pc.map((c) => c[1](r.pid)), r.dayKey, ...(hasId ? [r.recipeId || null] : []), r.row, r.meal || null, r.code || null, r.name || r.recordedName || null, round(r.grams, 2)];
+      const comp = r.item && r.item.type === 'recipe' && r.item.composition && Number.isFinite(r.grams) ? r.item.composition : null;
+      if (comp) {
+        for (const c of comp) {
+          rows.push([...head, c.code || null, c.name || null, c.category || null, Number.isFinite(c.rawPerGram) ? round(c.rawPerGram * r.grams, 2) : null, 'Ingredient of the recipe',
+            ...nutrients.map((n) => (c.perGram && Number.isFinite(c.perGram[n.key]) ? c.perGram[n.key] * r.grams : null))]);
+        }
+      } else {
+        const why = !r.item ? 'Not found in the database' : r.item.type === 'recipe' ? 'Recipe with entered nutrients (no ingredient list)' : 'Single food';
+        rows.push([...head, r.code || null, r.name || r.recordedName || null, r.ifctCategory || null, round(r.grams, 2), why,
+          ...nutrients.map((n) => (r.nutrients && Number.isFinite(r.nutrients[n.key]) ? r.nutrients[n.key] : null))]);
+      }
+    }
+    return { name: 'DR_Ingredients', columns, rows };
+  };
+
   sheets.push(itemSheet('DR', 'DR_Items_Nutrients'));
+  sheets.push(drItemsPerPerson());
+  sheets.push(drIngredients());
   sheets.push(perPerson('DR', 'DR_Per_Participant'));
   sheets.push(itemSheet('FFQ', 'FFQ_Items_Nutrients'));
   sheets.push(perPerson('FFQ', 'FFQ_Per_Participant'));
