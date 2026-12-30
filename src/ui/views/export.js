@@ -5,6 +5,7 @@ import { state, go, analysedNutrients, nutrientInfo, projectJson, applyProject, 
 import { writeXlsx, escapeXml } from '../../io/xlsx.js';
 import { toCsv } from '../../io/table.js';
 import { buildSixSheets, modelSummarySheet, plotsSheet } from '../../core/export6.js';
+import { missingItems, missingSheet } from '../../core/missing.js';
 import { METHOD_TYPES } from '../../core/outliers.js';
 import { famName } from '../../core/usual.js';
 import { summary } from '../../stats/describe.js';
@@ -66,6 +67,8 @@ export async function buildWorkbook() {
   const sheets = buildSixSheets(ctx());
   const o = state.exportOpts;
   if (o.modelSheet) sheets.push(modelSummarySheet(state.results, state.fg.results || []));
+  const miss = missingItems(state.ingest);
+  if (miss.length) sheets.push(missingSheet(miss));
   if (o.plotNutrients.length && Object.values(o.plotKinds).some(Boolean)) {
     const imgs = await plotImages((m) => { const el = document.getElementById('busy-msg'); if (el) el.textContent = `Drawing ${m}`; });
     if (imgs.some((i) => i.png)) sheets.push(plotsSheet(imgs));

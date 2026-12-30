@@ -2,6 +2,7 @@
 import { h, clear } from './dom.js';
 import { state, onRender, go, loadLocal } from './state.js';
 import { LOGO_SVG } from './layout.js';
+import { missingGateModal } from './missing.js';
 import { viewData, loadDemo } from './views/data.js';
 import { viewCheck } from './views/check.js';
 import { viewModel } from './views/model.js';
@@ -44,6 +45,7 @@ function renderApp() {
         h('p', { class: 'privacy' }, h('b', null, '● Offline & private. '), 'Your data never leave this computer.'),
         h('p', { class: 'privacy' }, APP_VERSION))),
     h('main', { id: 'main', tabindex: -1 }, safeView(step[2]))));
+  if (state.missingGate) root.appendChild(missingGateModal());
   if (state.busy) {
     root.appendChild(h('div', { class: 'busy', role: 'alertdialog', 'aria-live': 'polite', 'aria-label': 'Working' },
       h('div', { class: 'busy-box' }, h('div', { class: 'spinner' }), h('p', { id: 'busy-msg' }, state.busy), h('div', { class: 'bar' }, h('div', { id: 'busy-bar' })))));

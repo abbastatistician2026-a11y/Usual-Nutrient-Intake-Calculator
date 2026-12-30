@@ -10,6 +10,7 @@ import { page, card, callout, statusDot, tabs, empty } from '../layout.js';
 import { assumptionRows, tally, comparisonFigures, assumptionFigures, metricRows, figureGrid } from '../figures.js';
 import { MODEL_COLORS, MODEL_NAMES } from '../charts.js';
 import { designMessages } from './check.js';
+import { needsMissingReview } from '../missing.js';
 
 const PRESET_R = {
   instrumentEffect: false, imputeRule: 'mean_div', imputeDivisor: 10000, twoPart: false, zeroThresholdPct: 3,
@@ -47,6 +48,8 @@ function applyRecommended() {
 export async function runAnalysis(opts) {
   if (!state.ingest || !state.selectedNutrients || !state.selectedNutrients.size) return;
   if (designMessages().some((m) => m[0] === 'error')) return;
+  // foods without nutrient values are shown for review first – never counted as 0 without notice
+  if (!(opts && opts.reviewed) && needsMissingReview(() => runAnalysis({ ...(opts || {}), reviewed: true }))) return;
   const nutrients = state.ingest.nutrientsPresent.filter((k) => state.selectedNutrients.has(k)).map((k) => nutrientInfo(k));
   state.busy = 'Fitting models…';
   render();
@@ -85,8 +88,9 @@ export async function runAnalysis(opts) {
 
 /** One tap from loaded data to the dashboard: fit with the current settings and accept the suggested models. */
 export async function quickRun() {
+  if ((!state.results || state.resultsStale) && needsMissingReview(() => quickRun())) return;
   if (!state.results || state.resultsStale) {
-    await runAnalysis({ quiet: true });
+    await runAnalysis({ quiet: true, reviewed: true });
     if (!state.results) { toast('This could not be calculated yet. Open "Data check" to see what is missing.', 'warn', 8000); go('check'); return; }
   }
   if (!state.results.some((r) => !r.error)) { go('model'); return; }

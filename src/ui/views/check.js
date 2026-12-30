@@ -4,6 +4,7 @@ import { state, render, go, nutrientInfo, settingsChanged } from '../state.js';
 import { toCsv } from '../../io/table.js';
 import { mean, summary } from '../../stats/describe.js';
 import { page, card, callout, stat, empty } from '../layout.js';
+import { missingCard } from '../missing.js';
 
 export function designMessages() {
   const ing = state.ingest;
@@ -90,6 +91,7 @@ export function viewCheck() {
   h('div', { class: 'stats' },
     stat(fmtNum(c.participants, 0), 'participants with a 24-h recall'), stat(fmtNum(c.drDays, 0), '24-h recall days'),
     stat(fmtNum(c.ffq, 0), 'with an FFQ'), stat(fmtNum(c.both, 0), 'with recall + FFQ'), stat(fmtNum(c.repeat, 0), 'with 2+ recalls'), stat(fmtNum(c.anthro, 0), 'with weight')),
+  missingCard(),
   msgs.map(([k, m]) => callout(k, m)),
   card({
     title: 'Nutrients to analyse',
