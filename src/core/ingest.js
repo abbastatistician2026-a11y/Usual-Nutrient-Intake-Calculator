@@ -172,7 +172,7 @@ export function suggestMapping(layout, columns, records, catalogue) {
     return { ...base, layout, recallCol, ffqValues, nutrientMap: det.mapping, nutrientHow: det.how, instrument: 'mixed' };
   }
   if (layout === 'dr_items') {
-    const codeCol = f(['Food code', 'Food_code', 'FoodCode', 'Item_ID', 'Code', 'Recipe_ID']);
+    const codeCol = f(['Food code', 'Food_code', 'FoodCode', 'Recipe code', 'Recipe_code', 'Item_ID', 'Code', 'Recipe_ID']);
     const nameCol = f(['Recipe_name', 'Recipe name', 'Food_name', 'Food name', 'Item_name', 'Item']);
     const recipeIdCol = chooseRecipeIdColumn(columns, records, base.idCol, [nameCol, codeCol]);
     return {
@@ -344,7 +344,7 @@ export function processIntake(files, { catalogue, dbIndex, idClean, ffqCatMap = 
         const label = other && /^others?$/i.test(nm) ? other : nm || other || str(code);
         const row = {
           file: file.name, row: i + 2, pid, dayKey, instrument: 'DR',
-          code: item ? item.code : str(code), name: item ? item.name : label, recordedName: label,
+          code: item ? item.code : str(code), name: item ? keepSpacedName(item.name, label) : label, recordedName: label,
           itemType: item ? item.type : '', source: item ? item.source : '',
           group: groupOf(item), ifctCategory: item ? item.category : '',
           meal: m.mealCol ? str(r[m.mealCol]) : '',
@@ -454,6 +454,13 @@ function ffqGroupName(r, m, idx) {
 }
 
 export const FFQ_NO_MATCH = '(no nutrient values)';
+
+/** Database name, but written as in the recall file when the two differ only in spaces / case. */
+function keepSpacedName(dbName, recorded) {
+  const d = str(dbName), r = str(recorded);
+  if (r && d && matchKey(d) === matchKey(r) && (r.match(/\s/g) || []).length > (d.match(/\s/g) || []).length) return r;
+  return d;
+}
 
 /** The FFQ category of a row as written in the data (category column, else the FFQ food group / name). */
 export function ffqRowLabel(r, m, idx) {

@@ -248,10 +248,13 @@ function posOr1(v) {
   return n !== null && n > 0 ? n : 1;
 }
 
-/** Find an item by code, then by name/alias (preferring one whose unit matches). */
+/**
+ * Find an item. The food / recipe CODE decides when it is filled in; only when the code is empty is the
+ * name (or alias) used, preferring the item whose unit matches the recorded unit.
+ */
 export function resolveItem(idx, { code, names = [], unit = '' }) {
   const c = up(code);
-  if (c && idx.items.has(c)) return { item: idx.items.get(c), how: 'code' };
+  if (c) return idx.items.has(c) ? { item: idx.items.get(c), how: 'code' } : { item: null, how: `code "${str(code)}" not in database (name not used because a code is given)` };
   const cu = idx.canonUnit(unit);
   for (const n of names) {
     const k = normKey(n);
