@@ -14,6 +14,7 @@ An offline, single-file application for estimating **usual (long-term) nutrient 
 ## What the app does, step by step
 
 1. **Load data.** Choose the design, load the Recipe & Nutrient database (needed when files list foods) and drop your Excel/CSV files. The type of every table and its columns (ID, sex, age, recall day, food code, grams, quantity + unit, nutrients …) are **detected automatically** and the data are processed straight away; open "Review columns" on a file only to check or change a match. For a workbook with several sheets, a dialog asks which sheet(s) to import and what each one contains (likely data sheets are pre-ticked). Afterwards each file has a **Sheet** box to switch sheets, and **+ Sheet** adds another sheet of the same workbook. When an FFQ file lists food categories, a **matching window** shows which FFQ nutrient-database category each one was matched to; change any match there (or reopen it with **FFQ matching**).
+   *Recall day:* all foods of the same participant and recall day are added up to the daily total. A "day" column that has a different value on almost every row (e.g. a `DR_ID` per food entry) is not used as the recall day, with a note in the data check — otherwise each food would count as its own day.
    *Recall rows used:* for item-level 24-h recalls a window asks which rows go into the calculation, by meal type (or any other column with a few values). Rows such as breastfeeding, medicines and supplements (also vitamins, IFA, ORS, deworming) are left out automatically; tick or untick any value to change it. The rows left out are listed in the data check.
    *Name matching:* FFQ categories and food-group names are compared on their letters (and digits) only — spaces, gaps, underscores, symbols and upper/lower case are ignored, so `Cereals and Grains`, `cereals_and_grains` and `CEREALS-AND-GRAINS` are the same name.
    - **Nutrient table** (as in the original R script): `Participant ID`, `Recall` (1 = DR, 2 = FFQ) and one column per nutrient.
@@ -39,6 +40,23 @@ An offline, single-file application for estimating **usual (long-term) nutrient 
    plus, optionally, a `Model_Summary` sheet and a `Plots` sheet with the figures of the nutrients you choose. Also a printable methods & results report, CSV and a project file.
 
 Click **Load demo data** to try the whole flow with simulated data.
+
+## Quick start
+
+Load your files (or the demo), then press **Calculate and show dashboard**. It uses the recommended settings; "Review the models" on the dashboard opens the assumptions.
+
+## Dashboard
+
+**Dashboard** (step 7) is one screen for showing the results. It works as soon as the data are loaded (24-h recall and FFQ values) and adds **usual intake** once the models are approved.
+
+- Cards for the chosen nutrients: mean ± SD, median (Q1, Q3), density curves, and a table by group.
+- **Group by** sex, age (your own cut points) or any participant column; **Show only** one category.
+- **Food groups** tab: amount or any nutrient from each food group, by group; recipes can be split into ingredients.
+- **Present** (full screen), **Download page** (one HTML file with summaries and charts, no participant rows), CSV, Print / PDF.
+
+**Several dashboards:** press **+ New dashboard** to make another one (a copy of the current one), change what it shows and type over its title. Their settings are remembered; the data are not.
+
+**Energy gap:** pick **Energy gap (kcal)** next to the nutrients. Gap = energy required − intake, with energy required = 83 kcal × body weight (kg) per day (changeable; ICMR-NIN 2020 figure for children aged 1–3 years). A positive gap means intake is below the requirement. Breast milk counts only if it is added under Adjustments. The Excel export adds *Energy required* and *Energy gap* beside the usual intakes; participants without a weight are left blank.
 
 ## Statistical methods document
 
@@ -85,3 +103,19 @@ Source layout:
 - `src/stats/gof.js`: model-comparison error metrics.
 - `src/docs/methods.js`: the methods document (used by the app and `scripts/build-docs.mjs`).
 - `src/ui`: the interface; `assets/logo.svg`: the logo.
+
+## Check on simulated data
+
+`npm run recovery` simulates 20 data sets of 400 people with a known true usual intake and compares the app's estimates with it (percent difference):
+
+| Case | Mean | SD | 10th | 50th | 90th |
+|---|---|---|---|---|---|
+| Repeated recalls, gamma, 2 days | −0.1 | −6.7 | +1.1 | +1.7 | −2.8 |
+| Repeated recalls, log-normal, 2 days | −0.4 | −3.3 | +1.3 | −0.7 | −0.5 |
+| Recall + FFQ (FFQ 30% higher), gamma | +0.3 | −8.5 | +1.2 | +2.9 | −3.1 |
+| Recall + FFQ (FFQ 30% higher), log-normal | +0.3 | −4.1 | +2.4 | +0.3 | −0.7 |
+| Episodic food, two-part, 3 days | −0.3 | −18.6 | +30.6 | +1.2 | −7.3 |
+
+For comparison, the plain average of each person's days is 16 to 29% too high at the 90th percentile in the same cases.
+
+**Limitation:** for foods eaten only on some days, the low percentiles read too high when there are few recall days (10th percentile +43% with 2 days, +31% with 3, +14% with 6, +11% with 12). The app now warns about this. Simulated data follow the model's own assumptions, so real data will differ more.

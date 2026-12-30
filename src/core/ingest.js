@@ -30,6 +30,9 @@ export function detectLayout(columns, records, catalogue) {
   if (nut >= 1) return 'wide';
   if (an >= 2) return 'anthro';
   if (dr >= 2) return 'dr_items';
+  // A list of people with no food or nutrient columns (sex, age, district …) is participant information.
+  const person = [SEX_CANDIDATES, AGE_MONTH_CANDIDATES, AGE_DAY_CANDIDATES, AGE_YEAR_CANDIDATES].some((c) => findColumn(columns, c)) || an >= 1;
+  if (!dr && !ffq && person && findColumn(columns, ID_CANDIDATES)) return 'anthro';
   return 'wide';
 }
 
@@ -83,6 +86,37 @@ function defaultRowFilter(columns, records, mealCol) {
   return { filterCol: col || null, filterExclude: col ? autoExcludeValues(records, col) : [] };
 }
 
+// ---------- the recall-day column of item-level 24-h recalls ----------
+const DAY_CANDIDATES = ['DR_ID', 'Recall_ID', 'RecallID', 'Recall', 'Day', 'Recall_no', 'Recall_day', 'Visit'];
+/**
+ * True when a "day" column is really a row identifier: a different value on almost every food row
+ * (e.g. a DR_ID per entry). Using it would make every food its own recall day, so daily totals
+ * would become per-food values.
+ */
+export function dayColumnIsPerRow(records, idCol, dayCol) {
+  if (!dayCol || !idCol) return false;
+  const people = new Set(), pairs = new Set();
+  let rows = 0;
+  for (const r of records) {
+    const pid = str(r[idCol]);
+    if (!pid) continue;
+    rows++;
+    people.add(pid);
+    pairs.add(`${pid}\u0000${str(r[dayCol])}`);
+  }
+  return rows >= 2 * people.size && pairs.size > 0.8 * rows;
+}
+function chooseDayColumn(columns, records, idCol) {
+  let rejected = null;
+  for (const cand of DAY_CANDIDATES) {
+    const c = findColumn(columns, [cand]);
+    if (!c) continue;
+    if (dayColumnIsPerRow(records, idCol, c)) { rejected = rejected || c; continue; }
+    return { dayCol: c, dayColRejected: rejected };
+  }
+  return { dayCol: null, dayColRejected: rejected };
+}
+
 /** Suggested column mapping for a file of a given layout. */
 export function suggestMapping(layout, columns, records, catalogue) {
   const f = (c) => findColumn(columns, c);
@@ -109,7 +143,7 @@ export function suggestMapping(layout, columns, records, catalogue) {
   if (layout === 'dr_items') {
     return {
       ...base, layout,
-      dayCol: f(['DR_ID', 'Recall_ID', 'RecallID', 'Recall', 'Day', 'Recall_no', 'Visit']),
+      ...chooseDayColumn(columns, records, base.idCol),
       codeCol: f(['Food code', 'Food_code', 'FoodCode', 'Item_ID', 'Code', 'Recipe_ID']),
       nameCol: f(['Recipe_name', 'Recipe name', 'Food_name', 'Food name', 'Item_name', 'Item']),
       otherNameCol: f(['Other_recipe', 'Other recipe', 'Other_food', 'Other']),
@@ -230,6 +264,9 @@ export function processIntake(files, { catalogue, dbIndex, idClean, ffqCatMap = 
     } else if (m.layout === 'dr_items') {
       if (!dbIndex) { issues.push({ file: file.name, severity: 'Error', issue: 'Item-level recall data needs the Recipe & Nutrient database. Load it in step 1.' }); continue; }
       dbIndex.keys.forEach((k) => nutrientsSeen.add(k));
+      const perRowDay = dayColumnIsPerRow(file.records, m.idCol, m.dayCol);
+      if (perRowDay) issues.push({ file: file.name, severity: 'Warning', issue: 'Recall-day column has a different value on almost every row', detail: `"${m.dayCol}" looks like an ID for each food, not for each recall day, so it was not used: all rows of a participant count as one recall day (daily totals are added up). If participants have several recall days, choose the column that numbers the days under Review columns.` });
+      else if (!m.dayCol && m.dayColRejected) issues.push({ file: file.name, severity: 'Info', issue: 'Recall-day column not used', detail: `"${m.dayColRejected}" has a different value on almost every row, so it is not a recall-day number. All rows of a participant were counted as one recall day. If participants have several recall days, choose the column that numbers the days under Review columns.` });
       const excl = new Set(m.filterCol ? (m.filterExclude || []).map((v) => (v === BLANK_VALUE ? '' : matchKey(v))) : []);
       const left = new Map();
       file.records.forEach((r, i) => {
@@ -240,7 +277,7 @@ export function processIntake(files, { catalogue, dbIndex, idClean, ffqCatMap = 
           const v = str(r[m.filterCol]);
           if (excl.has(matchKey(v))) { left.set(v || BLANK_VALUE, (left.get(v || BLANK_VALUE) || 0) + 1); return; }
         }
-        const dayKey = m.dayCol ? str(r[m.dayCol]) || '1' : '1';
+        const dayKey = m.dayCol && !perRowDay ? str(r[m.dayCol]) || '1' : '1';
         const o = getObs(pid, 'DR', dayKey, file.name);
         const code = m.codeCol ? r[m.codeCol] : '';
         let nm = m.nameCol ? str(r[m.nameCol]) : '';

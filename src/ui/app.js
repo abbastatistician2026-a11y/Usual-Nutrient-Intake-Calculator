@@ -8,6 +8,7 @@ import { viewModel } from './views/model.js';
 import { viewResults } from './views/results.js';
 import { viewAdjust } from './views/adjust.js';
 import { viewFoodGroups } from './views/foodgroups.js';
+import { viewDashboard } from './views/dashboard.js';
 import { viewExport } from './views/export.js';
 import { viewHelp, APP_VERSION } from './views/help.js';
 
@@ -18,6 +19,7 @@ const STEPS = [
   ['results', 'Usual intake', viewResults, () => state.approved && !!state.table, () => state.approved && !!state.table],
   ['adjust', 'Adjustments & outliers', viewAdjust, () => !!state.table, () => !!state.table],
   ['foodgroups', 'Food groups', viewFoodGroups, () => !!state.ingest, () => !!state.fg.results && !state.fg.stale],
+  ['dashboard', 'Dashboard', viewDashboard, () => !!state.ingest, () => false],
   ['export', 'Export', viewExport, () => !!state.table, () => false],
 ];
 
