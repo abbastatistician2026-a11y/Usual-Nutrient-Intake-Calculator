@@ -30,6 +30,9 @@ export function detectLayout(columns, records, catalogue) {
   if (nut >= 1) return 'wide';
   if (an >= 2) return 'anthro';
   if (dr >= 2) return 'dr_items';
+  // A list of people with no food or nutrient columns (sex, age, district …) is participant information.
+  const person = [SEX_CANDIDATES, AGE_MONTH_CANDIDATES, AGE_DAY_CANDIDATES, AGE_YEAR_CANDIDATES].some((c) => findColumn(columns, c)) || an >= 1;
+  if (!dr && !ffq && person && findColumn(columns, ID_CANDIDATES)) return 'anthro';
   return 'wide';
 }
 

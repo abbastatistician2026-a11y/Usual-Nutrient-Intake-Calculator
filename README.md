@@ -40,6 +40,23 @@ An offline, single-file application for estimating **usual (long-term) nutrient 
 
 Click **Load demo data** to try the whole flow with simulated data.
 
+## Quick start
+
+Load your files (or the demo), then press **Calculate and show dashboard**. It uses the recommended settings; "Review the models" on the dashboard opens the assumptions.
+
+## Dashboard
+
+**Dashboard** (step 7) is one screen for showing the results. It works as soon as the data are loaded (24-h recall and FFQ values) and adds **usual intake** once the models are approved.
+
+- Cards for the chosen nutrients: mean ± SD, median (Q1, Q3), density curves, and a table by group.
+- **Group by** sex, age (your own cut points) or any participant column; **Show only** one category.
+- **Food groups** tab: amount or any nutrient from each food group, by group; recipes can be split into ingredients.
+- **Present** (full screen), **Download page** (one HTML file with summaries and charts, no participant rows), CSV, Print / PDF.
+
+**Several dashboards:** press **+ New dashboard** to make another one (a copy of the current one), change what it shows and type over its title. Their settings are remembered; the data are not.
+
+**Energy gap:** pick **Energy gap (kcal)** next to the nutrients. Gap = energy required − intake, with energy required = 83 kcal × body weight (kg) per day (changeable; ICMR-NIN 2020 figure for children aged 1–3 years). A positive gap means intake is below the requirement. Breast milk counts only if it is added under Adjustments. The Excel export adds *Energy required* and *Energy gap* beside the usual intakes; participants without a weight are left blank.
+
 ## Statistical methods document
 
 `docs/Statistical_Methods.pdf` (and `.html`) briefly explains every method with its formulae. The same text is in the app under **Methods & help**. Rebuild with `npm run docs`.
@@ -85,3 +102,19 @@ Source layout:
 - `src/stats/gof.js`: model-comparison error metrics.
 - `src/docs/methods.js`: the methods document (used by the app and `scripts/build-docs.mjs`).
 - `src/ui`: the interface; `assets/logo.svg`: the logo.
+
+## Check on simulated data
+
+`npm run recovery` simulates 20 data sets of 400 people with a known true usual intake and compares the app's estimates with it (percent difference):
+
+| Case | Mean | SD | 10th | 50th | 90th |
+|---|---|---|---|---|---|
+| Repeated recalls, gamma, 2 days | −0.1 | −6.7 | +1.1 | +1.7 | −2.8 |
+| Repeated recalls, log-normal, 2 days | −0.4 | −3.3 | +1.3 | −0.7 | −0.5 |
+| Recall + FFQ (FFQ 30% higher), gamma | +0.3 | −8.5 | +1.2 | +2.9 | −3.1 |
+| Recall + FFQ (FFQ 30% higher), log-normal | +0.3 | −4.1 | +2.4 | +0.3 | −0.7 |
+| Episodic food, two-part, 3 days | −0.3 | −18.6 | +30.6 | +1.2 | −7.3 |
+
+For comparison, the plain average of each person's days is 16 to 29% too high at the 90th percentile in the same cases.
+
+**Limitation:** for foods eaten only on some days, the low percentiles read too high when there are few recall days (10th percentile +43% with 2 days, +31% with 3, +14% with 6, +11% with 12). The app now warns about this. Simulated data follow the model's own assumptions, so real data will differ more.

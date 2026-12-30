@@ -5,7 +5,7 @@ import { readXlsx } from './xlsx.js';
 export function parseDelimited(text, delimiter = null) {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   if (!delimiter) {
-    const head = text.slice(0, 5000).split(/\r?\n/).slice(0, 5).join('\n');
+    const head = text.slice(0, 5000).split(/\r?\n/).slice(0, 5).join('\n').replace(/"[^"]*"/g, ''); // commas inside quotes do not count
     const cand = [',', '\t', ';', '|'];
     let best = ',', bestN = -1;
     for (const d of cand) {
@@ -74,23 +74,62 @@ export function rowsToRecords(rows) {
   return { columns: cols, records };
 }
 
+const RESAVE = 'In Excel choose "Save As" and pick "Excel Workbook (.xlsx)", then add that file.';
+const OTHER_KINDS = { pdf: 'a PDF', doc: 'a Word document', docx: 'a Word document', ppt: 'a slide show', pptx: 'a slide show', png: 'a picture', jpg: 'a picture', jpeg: 'a picture', zip: 'a zip folder', sav: 'an SPSS file', dta: 'a Stata file', rds: 'an R file', rdata: 'an R file', ods: 'an OpenDocument sheet' };
+
+/** Say in everyday words why a file cannot be read, before trying to read it. */
+export function checkUpload(name, buf) {
+  const lower = String(name).toLowerCase();
+  const ext = lower.includes('.') ? lower.slice(lower.lastIndexOf('.') + 1) : '';
+  if (!buf.byteLength) throw new Error('This file is empty. Please check that it was saved, then add it again.');
+  if (ext === 'xls') throw new Error(`Old .xls files cannot be read. ${RESAVE}`);
+  if (OTHER_KINDS[ext]) throw new Error(`This is ${OTHER_KINDS[ext]}. Only .xlsx and .csv tables can be read.`);
+  const head = new Uint8Array(buf, 0, Math.min(buf.byteLength, 4096));
+  const starts = (...b) => b.every((v, i) => head[i] === v);
+  const zip = starts(0x50, 0x4b);
+  if (starts(0xd0, 0xcf, 0x11, 0xe0)) throw new Error(`This Excel file has a password, or is an old .xls file. Remove the password, then: ${RESAVE}`);
+  if (starts(0x25, 0x50, 0x44, 0x46)) throw new Error('This is a PDF. Only .xlsx and .csv tables can be read.');
+  if (ext === 'xlsx' || ext === 'xlsm') {
+    if (!zip) throw new Error(`This is not a real Excel file, although its name ends in .${ext}. Open it in Excel. ${RESAVE}`);
+    return;
+  }
+  if (zip) throw new Error('This looks like an Excel or zip file with a different ending. Rename it to .xlsx, or save it again from Excel.');
+  const utf16 = starts(0xff, 0xfe) || starts(0xfe, 0xff);
+  if (!utf16 && head.includes(0)) throw new Error('This file is not a text table. Only .xlsx and .csv tables can be read.');
+}
+
+/** Sheets of an .xlsx file, with a plain message when the file is damaged. */
+export async function readWorkbook(buf) {
+  try { return await readXlsx(buf); } catch (e) {
+    throw new Error(`This Excel file could not be opened; it may be damaged or half downloaded. ${RESAVE} (${e.message})`);
+  }
+}
+
 /** Read any supported tabular file → [{ name, columns, records }] (one per sheet). */
 export async function readTableFile(file) {
   const name = file.name || 'file';
   const lower = name.toLowerCase();
   const buf = await file.arrayBuffer();
+  checkUpload(name, buf);
   if (lower.endsWith('.xlsx') || lower.endsWith('.xlsm')) {
-    const sheets = await readXlsx(buf);
+    const sheets = await readWorkbook(buf);
     // every sheet is returned (also empty ones) so the user can see all sheet names
     return sheets.map((s) => ({ name: s.name, ...rowsToRecords(s.rows) }));
   }
-  if (lower.endsWith('.xls')) throw new Error('Old .xls files are not supported. Please save as .xlsx or .csv in Excel.');
-  const text = new TextDecoder().decode(buf);
-  const rows = parseDelimited(text, lower.endsWith('.tsv') || lower.endsWith('.txt') ? null : null);
+  // Excel's "Unicode text" export is UTF-16
+  const [a, b] = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+  const encoding = a === 0xff && b === 0xfe ? 'utf-16le' : a === 0xfe && b === 0xff ? 'utf-16be' : 'utf-8';
+  const text = new TextDecoder(encoding).decode(buf);
+  let rows = parseDelimited(text);
+  // Excel in some countries saves with ";" between cells and "," as the decimal point
+  const firstLine = text.slice(0, 5000).split(/\r?\n/)[0].replace(/"[^"]*"/g, '');
+  if (firstLine.split(';').length > firstLine.split(',').length) rows = rows.map((r) => r.map((v) => (v !== null && /^-?\d+,\d+$/.test(v) ? v.replace(',', '.') : v)));
   return [{ name: name.replace(/\.[^.]+$/, ''), ...rowsToRecords(rows) }];
 }
 
 // ---------- value helpers ----------
+/** Drop thousands commas ("1,234", "1,23,456"). Other commas stay, so "12,5" is never read as 125. */
+const ungroup = (s) => s.replace(/\d{1,3}(?:(?:,\d{3})+|(?:,\d{2})*,\d{3})(?![\d,])/g, (m) => m.replace(/,/g, ''));
 /** Number from a cell ("1,234.5", " 12 ", "NA" → null). */
 export function num(v) {
   if (v === null || v === undefined) return null;
@@ -98,7 +137,7 @@ export function num(v) {
   if (typeof v === 'boolean') return null;
   let s = String(v).trim();
   if (s === '' || /^(na|n\/a|nan|null|none|-|—|\.)$/i.test(s)) return null;
-  s = s.replace(/,/g, '');
+  s = ungroup(s);
   const m = s.match(/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i);
   if (!m) return null;
   const n = Number(s);
@@ -109,7 +148,9 @@ export function numLenient(v) {
   const n = num(v);
   if (n !== null) return n;
   if (v === null || v === undefined) return null;
-  const m = String(v).replace(/,/g, '').match(/[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?/i);
+  const s = ungroup(String(v));
+  if (/\d,\d/.test(s)) return null;
+  const m = s.match(/[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?/i);
   return m ? Number(m[0]) : null;
 }
 export function str(v) {

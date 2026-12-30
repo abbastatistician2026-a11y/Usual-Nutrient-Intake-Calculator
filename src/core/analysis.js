@@ -67,6 +67,23 @@ export function participantTable(results, people) {
   return rows;
 }
 
+/** Energy requirement used unless the user changes it: ICMR-NIN 2020, children 1–3 years. */
+export const ENERGY_PER_KG = 83;
+export const REQ_KEY = 'Energy|required';
+export const GAP_KEY = 'Energy|gap';
+
+/** Energy required = kcal per kg × body weight; energy gap = required − intake (negative: intake is above the requirement). */
+export function addEnergyGap(rows, energyKey, perKg = ENERGY_PER_KG) {
+  const k = Number(perKg);
+  for (const r of rows) {
+    const w = Number(r.weightKg);
+    const need = k > 0 && w > 0 ? k * w : null;
+    r[REQ_KEY] = need;
+    r[GAP_KEY] = need !== null && Number.isFinite(r[energyKey]) ? need - r[energyKey] : null;
+  }
+  return rows;
+}
+
 /** Add fixed amounts (e.g. breast milk) to usual intakes. Mutates rows; returns log lines. */
 export function applyAdditions(rows, additions, nutrientKeys) {
   const log = [];

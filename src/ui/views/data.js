@@ -8,6 +8,7 @@ import { detectLayout, isRecognisedSheet, suggestMapping, processIntake, process
 import { SAMPLE_DB } from '../../demo/sampleRecipeDb.js';
 import { makeDemo } from '../../demo/demo.js';
 import { page, card, callout, modal } from '../layout.js';
+import { quickRun } from './model.js';
 
 export const ROLES = [
   ['dr_items', '24-h recall — food / recipe items'],
@@ -129,7 +130,7 @@ async function onFiles(list) {
     try {
       const all = await readTableFile(file);
       const sheets = all.filter((x) => x.records.length);
-      if (!sheets.length) { toast(`${file.name}: no data found.`, 'warn'); continue; }
+      if (!sheets.length) { toast(`${file.name}: no rows of data found. Put the column names in the first row, with one row per record below.`, 'warn', 8000); continue; }
       const isWorkbook = /\.xls[xm]$/i.test(file.name);
       if (all.length === 1) {
         addSheet({ fileName: file.name, sheet: isWorkbook ? all[0].name : file.name, columns: sheets[0].columns, records: sheets[0].records, workbook: isWorkbook ? sheets : null });
@@ -145,7 +146,7 @@ async function onFiles(list) {
         fileName: file.name, sheets, all,
         choice: all.map((x) => ({ name: x.name, empty: !x.records.length, use: !!x.records.length && pre.has(x.name), role: (saved.find((m) => m.sheet === x.name) || {}).role || detectLayout(x.columns, x.records, catalogue()) })),
       });
-    } catch (e) { toast(`${file.name}: ${e.message}`, 'error', 8000); }
+    } catch (e) { toast(`${file.name}: ${e.message}`, 'error', 12000); }
   }
   state.busy = null;
   if (n) { toast(`${n} table(s) read. Types and columns were detected automatically.`, 'ok'); dataChanged(); }
@@ -197,7 +198,7 @@ async function onDb(file) {
     for (const f of state.files) if (f.role === 'wide') f.mapping = suggestMapping('wide', f.columns, f.records, catalogue());
     toast(`Database loaded: ${state.db.foods.length} foods, ${state.db.recipes.length} recipes.`, 'ok');
     dataChanged();
-  } catch (e) { toast(e.message, 'error', 9000); }
+  } catch (e) { toast(`${file.name}: ${e.message}`, 'error', 12000); }
   render();
 }
 
@@ -213,7 +214,7 @@ export function loadDemo() {
   state.dbIndex = buildDbIndex(state.db);
   state.files = [];
   const demo = makeDemo({});
-  for (const t of [demo.dr, demo.ffq, demo.anthro]) addSheet({ fileName: `${t.name}.xlsx`, sheet: `${t.name}.xlsx`, columns: t.columns, records: t.records });
+  for (const t of [demo.dr, demo.ffq, demo.anthro]) addSheet({ fileName: `${t.name}.xlsx`, sheet: `${t.name}.xlsx`, columns: t.columns, records: t.records }).demo = true; // the demo goes straight on: no pop-ups to answer first
   state.settings.design = 'dr_ffq';
   dataChanged();
   toast('Demo data loaded: 160 simulated children with one 24-h recall, an FFQ and anthropometry.', 'ok', 6000);
@@ -269,10 +270,10 @@ export function autoProcess() {
     // show the 24-h recall row selection (meals only …) once for every new set of recall files, before anything else
     const drFiles = state.files.filter((f) => f.role === 'dr_items' && f.mapping);
     const drSig = drFiles.length ? drFiles.map((f) => f.id).join('|') : null;
-    if (drSig && drSig !== state.drFilterSig) { state.drFilterSig = drSig; state.drFilterOpen = true; }
+    if (drSig && drSig !== state.drFilterSig) { state.drFilterSig = drSig; state.drFilterOpen = !drFiles.every((f) => f.demo); }
     const ffqFiles = state.files.filter((f) => f.role === 'ffq_items');
     const sig = ffqFiles.length && state.dbIndex ? `${ffqFiles.map((f) => `${f.id}:${f.mapping.catCol}:${f.mapping.nameCol}:${f.mapping.qnoCol}`).join('|')}#${state.db.foods.length}/${(state.db.ffqCat || []).length}` : null;
-    if (sig && sig !== state.ffqMatchSig) { state.ffqMatchSig = sig; state.ffqMatchOpen = true; }
+    if (sig && sig !== state.ffqMatchSig) { state.ffqMatchSig = sig; state.ffqMatchOpen = !ffqFiles.every((f) => f.demo); }
     const prev = state.selectedNutrients;
     state.selectedNutrients = new Set(ing.nutrientsPresent.filter((k) => !prev || prev.has(k) || !prev.size));
     if (!state.selectedNutrients.size) state.selectedNutrients = new Set(ing.nutrientsPresent);
@@ -315,6 +316,9 @@ export function viewData() {
     next: { label: 'Data check', go: 'check', disabled: !ing },
     hint: ing ? 'Data processed.' : filesUsed.length ? 'Complete the items marked in red.' : '',
   },
+  ing ? h('section', { class: 'card quick' },
+    h('div', null, h('b', null, 'Your data are ready.'), h('p', { class: 'small muted' }, 'Calculate now with the recommended settings, or go step by step with "Data check".')),
+    h('button', { class: 'btn accent big', onclick: quickRun }, '⚡ Calculate and show dashboard')) : null,
   card({ title: 'Study design', num: 1, lead: 'How was intake measured? This decides how the within-person variance is estimated.' },
     h('div', { class: 'tiles' },
       designTile('dr_ffq', '◐', 'One 24-h recall + FFQ', 'Each participant has one 24-h recall and an FFQ converted to a daily intake. The FFQ is used only to estimate the within-person variance; usual intake is predicted from the 24-h recall.'),
