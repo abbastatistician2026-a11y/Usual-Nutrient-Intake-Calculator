@@ -468,15 +468,17 @@ function autoFfqCategory(r, m, idx) {
     const hit = tryCat(raw);
     if (hit) return { hit, how: hit.category === raw ? 'same name' : 'same letters (spaces, case, symbols ignored)' };
   }
+  // a group's category; if it is blank or not found, the group's own name (letters only) is tried
+  const viaGroup = (g) => (g ? tryCat(g.Food_Category) || tryCat(g.FFQ_food_group) : null);
   if (m.qnoCol) {
     const g = idx.ffqGroupByQno.get(str(r[m.qnoCol]));
-    const hit = g ? tryCat(g.Food_Category) : null;
+    const hit = viaGroup(g);
     if (hit) return { hit, how: `via question number ${str(r[m.qnoCol])} (FFQ food groups table)` };
   }
   if (m.nameCol) {
     const g = idx.ffqGroupByName.get(matchKey(r[m.nameCol]));
-    const hit = g ? tryCat(g.Food_Category) : null;
-    if (hit) return { hit, how: 'via the food name (FFQ food groups table)' };
+    const hit = viaGroup(g) || tryCat(r[m.nameCol]);
+    if (hit) return { hit, how: g ? 'via the food name (FFQ food groups table)' : 'same letters as an FFQ category (spaces, case, symbols ignored)' };
   }
   return { hit: null, how: 'not found' };
 }

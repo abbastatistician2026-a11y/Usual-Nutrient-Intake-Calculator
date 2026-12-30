@@ -161,6 +161,19 @@ export function buildDbIndex(db) {
     if (str(g.Qno)) ffqGroupByQno.set(str(g.Qno), g);
     ffqGroupByName.set(matchKey(g.FFQ_food_group), g);
   }
+  // Food groups that exist only in FFQ_Category_Nutrients (1 g values, Question = question number) or only in
+  // FFQ_Fixed_Portions are groups too: register them so name / question-number look-ups find them.
+  for (const c of db.ffqCat) {
+    const name = str(c.Food_Category);
+    if (!name) continue;
+    const pseudo = { FFQ_food_group: name, Food_Category: name, Qno: str(c.Question) };
+    if (!ffqGroupByName.has(matchKey(name))) ffqGroupByName.set(matchKey(name), pseudo);
+    if (pseudo.Qno && !ffqGroupByQno.has(pseudo.Qno)) ffqGroupByQno.set(pseudo.Qno, pseudo);
+  }
+  for (const f of db.ffqFixed) {
+    const name = str(f.FFQ_food_group);
+    if (name && !ffqGroupByName.has(matchKey(name))) ffqGroupByName.set(matchKey(name), { FFQ_food_group: name, Food_Category: '', Qno: '' });
+  }
   const ffqFreqIdx = new Map(db.ffqFreq.map((f) => [matchKey(f.Frequency), num(f.Per_day)]));
   const ffqPortionIdx = new Map();
   for (const g of db.ffqGroups) {
