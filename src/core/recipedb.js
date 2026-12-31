@@ -144,10 +144,14 @@ export function buildDbIndex(db) {
   for (const it of items.values()) addName(it.name, it.code);
   for (const a of db.aliases) addName(a.Alias, up(a.Item_ID));
   const portionIdx = new Map();
+  const portionsByItem = new Map(); // item code → [{unit, grams}] in the order entered (for household conversions)
   for (const p of db.portions) {
     const k = `${up(p.Item_ID)}\u0000${normKey(canonUnit(p.Unit))}`;
     const g = num(p.Grams);
-    if (g !== null) portionIdx.set(k, g);
+    if (g === null) continue;
+    portionIdx.set(k, g);
+    if (!portionsByItem.has(up(p.Item_ID))) portionsByItem.set(up(p.Item_ID), []);
+    portionsByItem.get(up(p.Item_ID)).push({ unit: canonUnit(p.Unit), grams: g });
   }
   // FFQ look-ups
   const ffqCatIdx = new Map();
@@ -189,7 +193,7 @@ export function buildDbIndex(db) {
     if (!ffqPortionIdx.has(k) && num(f.Grams_per_unit) !== null) ffqPortionIdx.set(k, num(f.Grams_per_unit));
   }
   return {
-    db, keys, items, nameIdx, unitIdx, canonUnit, portionIdx,
+    db, keys, items, nameIdx, unitIdx, canonUnit, portionIdx, portionsByItem,
     ffqCatIdx, ffqGroupByQno, ffqGroupByName, ffqFreqIdx, ffqPortionIdx,
   };
 }
@@ -281,15 +285,22 @@ export function toGrams(idx, item, amount, unit) {
     return { grams: a * g, how: `${a} × ${round(g)} g per ${u} (Portions table)` };
   }
   const gpu = item.gramsPerUnit;
-  if (!(gpu > 0)) return { grams: null, how: `Weight per ${item.unit} unknown` };
-  if (u === item.unit) return { grams: a * gpu, how: `${a} × ${round(gpu)} g per ${u}` };
-  const from = idx.unitIdx.get(normKey(u)), to = idx.unitIdx.get(normKey(item.unit));
-  const fb = from ? num(from.Bowl_equivalent) : null, tb = to ? num(to.Bowl_equivalent) : null;
-  if (fb && tb) {
-    const ratio = fb / tb;
-    return { grams: a * ratio * gpu, how: `1 ${u} = ${round(ratio, 4)} ${item.unit} (Units table bowl equivalents)` };
+  if (u === item.unit && gpu > 0) return { grams: a * gpu, how: `${a} × ${round(gpu)} g per ${u}` };
+  // Bowl / Glass / Tablespoon / Teaspoon … convert into each other through the Units table bowl equivalents,
+  // starting from the item's own portions (e.g. a Bowl portion), then from the item's own unit (same as StatsNut).
+  const beOf = (x) => { const r = idx.unitIdx.get(normKey(x)); return r ? num(r.Bowl_equivalent) : null; };
+  const bu = beOf(u);
+  if (bu) {
+    const anchors = [...((idx.portionsByItem && idx.portionsByItem.get(item.code)) || []), { unit: item.unit, grams: gpu, own: true }];
+    for (const an of anchors) {
+      const ba = beOf(an.unit);
+      if (!ba || !(an.grams > 0)) continue;
+      const ratio = bu / ba;
+      return { grams: a * ratio * an.grams, how: `1 ${u} = ${round(ratio, 4)} ${an.unit} × ${round(an.grams)} g (${an.own ? 'item unit' : 'Portions table'}, Units table bowl equivalents)` };
+    }
   }
-  return { grams: null, how: `Cannot convert ${u} to ${item.unit}` };
+  if (!(gpu > 0)) return { grams: null, how: `Weight per ${item.unit} unknown` };
+  return { grams: null, how: `Cannot convert ${u} to ${item.unit} (no Bowl/spoon portion for this item)` };
 }
 
 export function nutrientsFor(item, grams, keys) {

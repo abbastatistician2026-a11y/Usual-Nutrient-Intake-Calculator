@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node build.mjs",
     "docs": "node scripts/build-docs.mjs",
-    "test": "node test/stats.test.mjs && node test/pipeline.test.mjs && node test/recovery.test.mjs && node test/dashboard.test.mjs && node test/uploads.test.mjs && node test/recipeid.test.mjs && node test/ffqmatch.test.mjs && node test/missing.test.mjs && node test/matchorder.test.mjs",
+    "test": "node test/stats.test.mjs && node test/pipeline.test.mjs && node test/recovery.test.mjs && node test/dashboard.test.mjs && node test/uploads.test.mjs && node test/recipeid.test.mjs && node test/ffqmatch.test.mjs && node test/missing.test.mjs && node test/matchorder.test.mjs && node test/units.test.mjs",
     "recovery": "node validation/recovery.mjs"
   },
   "devDependencies": {
