@@ -21,6 +21,15 @@ const DR_ITEM_SIGNS = ['Food code', 'Food_code', 'FoodCode', 'Recipe_name', 'Rec
 const FFQ_ITEM_SIGNS = ['Grams_per_day', 'Frequency_per_day', 'Frequency', 'Food Category', 'Food_Category', 'Qno', 'Not_consumed', 'gram_per_unit'];
 const ANTHRO_SIGNS = ['WHZ', 'WAZ', 'HAZ', 'WEIGHT_KG', 'Weight', 'LENGTH_CM', 'Height_CM', 'Length'];
 
+/** A column whose name says "quantity/amount/weight in grams" (e.g. "Qty in Gram", "Consumed qty (gm)"). */
+export function gramsLikeColumn(columns) {
+  return (columns || []).find((c) => {
+    const s = String(c).toLowerCase();
+    if (/ingredient|per|unit|price|cost/.test(s)) return false;
+    return /(qty|quantity|amount|weight|wt|consumed|eaten)/.test(s) && /(gram|\bgms?\b|\(g\)|_g\b|\bg\b)/.test(s);
+  }) || null;
+}
+
 export function detectLayout(columns, records, catalogue) {
   const has = (list) => list.filter((c) => findColumn(columns, [c])).length;
   const dr = has(DR_ITEM_SIGNS), ffq = has(FFQ_ITEM_SIGNS), an = has(ANTHRO_SIGNS);
@@ -182,7 +191,7 @@ export function suggestMapping(layout, columns, records, catalogue) {
       codeCol,
       nameCol,
       otherNameCol: f(['Other_recipe', 'Other recipe', 'Other_food', 'Other']),
-      gramsCol: f(['Quantity (grams)', 'Quantity_grams', 'Grams', 'Weight_g', 'Amount_g', 'Quantity_g']),
+      gramsCol: f(['Qty in Gram', 'Qty in Grams', 'Qty in gm', 'Qty (g)', 'Qty_g', 'Qty_gm', 'Quantity (grams)', 'Quantity_grams', 'Quantity in grams', 'Quantity (g)', 'Grams', 'Gram', 'Weight_g', 'Weight (g)', 'Amount_g', 'Amount (g)', 'Quantity_g']) || gramsLikeColumn(columns),
       qtyCol: f(['Qty', 'Quantity', 'Amount', 'Portion']),
       unitCol: f(['Unit', 'Units', 'Portion_unit']),
       mealCol: f(['Meal_type', 'Meal type', 'Meal']),
@@ -335,7 +344,7 @@ export function processIntake(files, { catalogue, dbIndex, idClean, ffqCatMap = 
         const unit = m.unitCol ? str(r[m.unitCol]) : '';
         const { item, how } = resolveItem(dbIndex, { code, names, unit });
         let grams = m.gramsCol ? num(r[m.gramsCol]) : null;
-        let gramsHow = grams !== null ? 'grams column' : '';
+        let gramsHow = grams !== null ? `${m.gramsCol} column (used first)` : '';
         if (grams === null && item && m.qtyCol) {
           const g = toGrams(dbIndex, item, r[m.qtyCol], unit);
           grams = g.grams;
